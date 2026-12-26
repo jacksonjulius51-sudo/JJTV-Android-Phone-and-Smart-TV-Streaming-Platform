@@ -46,6 +46,7 @@ private val Muted = Color(0xFFAAB9CC)
 private val White = Color(0xFFF7F8FC)
 
 data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null)
+data class Programme(val channelName: String, val title: String, val start: String, val end: String)
 
 private val sampleChannels = listOf(
     Channel("World News Demo", "News", "Demo catalogue entry • stream not configured"),
@@ -87,6 +88,18 @@ fun JJTVApp() {
     var showAppSettings by remember { mutableStateOf(false) }
     var showProfiles by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
+    var programmes by remember {
+        mutableStateOf(run {
+            val raw = preferences.getString("epg_programmes", null)
+            if (raw.isNullOrBlank()) emptyList() else try {
+                val array = org.json.JSONArray(raw)
+                (0 until array.length()).map { i ->
+                    val item = array.getJSONObject(i)
+                    Programme(item.getString("channel"), item.getString("title"), item.getString("start"), item.getString("end"))
+                }
+            } catch (_: Exception) { emptyList() }
+        })
+    }
     var showAnalytics by remember { mutableStateOf(false) }
     var showParentalSettings by remember { mutableStateOf(false) }
     var showPinPrompt by remember { mutableStateOf(false) }
@@ -153,6 +166,16 @@ fun JJTVApp() {
             })
         }
         preferences.edit().putString("channels_v1", array.toString()).apply()
+    }
+    LaunchedEffect(programmes) {
+        val array = org.json.JSONArray()
+        programmes.forEach { programme ->
+            array.put(org.json.JSONObject().apply {
+                put("channel", programme.channelName); put("title", programme.title)
+                put("start", programme.start); put("end", programme.end)
+            })
+        }
+        preferences.edit().putString("epg_programmes", array.toString()).apply()
     }
     LaunchedEffect(parentalEnabled, parentalPinHash, restrictedCategories, playbackQuality) {
         preferences.edit().putBoolean("parental_enabled", parentalEnabled)
@@ -348,11 +371,12 @@ fun JJTVApp() {
                 onDismiss = { showProfiles = false })
         }
         if (showGuide) {
-            AlertDialog(onDismissRequest = { showGuide = false }, containerColor = Panel,
-                titleContentColor = Gold, textContentColor = White,
-                title = { Text("PROGRAMME GUIDE") },
-                text = { Text("The guide screen is ready for programme listings. A verified EPG provider or channel schedule feed must be connected before live programme times can be shown.", color = Muted) },
-                confirmButton = { TextButton(onClick = { showGuide = false }) { Text("CLOSE", color = Gold) } })
+            ProgrammeGuideDialog(
+                channels = channels,
+                programmes = programmes,
+                onSave = { programmes = it },
+                onDismiss = { showGuide = false }
+            )
         }
         if (showAnalytics) {
             AlertDialog(onDismissRequest = { showAnalytics = false }, containerColor = Panel,
@@ -612,6 +636,7 @@ private fun ChannelCard(
 private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val streamUrl = channel.streamUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+    var compact by remember { mutableStateOf(false) }
     val player = remember(streamUrl) {
         streamUrl?.let { url ->
             ExoPlayer.Builder(context).build().apply {
@@ -649,8 +674,12 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                 Text("NOW PLAYING", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp)
                 Text(channel.name, color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
-            Text("CLOSE  ✕", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.clickable { onBack() }.focusable().padding(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (compact) "EXPAND" else "MINI", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { compact = !compact }.focusable().padding(8.dp))
+                Text("CLOSE  ✕", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { onBack() }.focusable().padding(8.dp))
+            }
         }
         if (player != null) {
             AndroidView(
@@ -665,12 +694,12 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                     }
                 },
                 update = { it.player = player },
-                modifier = Modifier.fillMaxWidth().height(if (wide) 250.dp else 190.dp)
+                modifier = Modifier.fillMaxWidth().height(if (compact) 64.dp else if (wide) 250.dp else 190.dp)
                     .clip(RoundedCornerShape(18.dp))
             )
         } else {
             Box(
-                Modifier.fillMaxWidth().height(if (wide) 250.dp else 190.dp)
+                Modifier.fillMaxWidth().height(if (compact) 64.dp else if (wide) 250.dp else 190.dp)
                     .clip(RoundedCornerShape(18.dp)).background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
@@ -992,5 +1021,70 @@ private fun PinVerificationDialog(
         },
         confirmButton = { TextButton(onClick = onVerify) { Text("UNLOCK", color = Gold) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("CANCEL", color = Muted) } }
+    )
+}
+
+
+@Composable
+private fun ProgrammeGuideDialog(
+    channels: List<Channel>,
+    programmes: List<Programme>,
+    onSave: (List<Programme>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var channel by remember { mutableStateOf(channels.firstOrNull()?.name.orEmpty()) }
+    var title by remember { mutableStateOf("") }
+    var start by remember { mutableStateOf("") }
+    var end by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = Gold,
+        textContentColor = White,
+        title = { Text("PROGRAMME GUIDE") },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Local schedule editor. Add listings supplied by your authorised broadcaster or EPG provider.", color = Muted, fontSize = 11.sp)
+                programmes.sortedBy { it.start }.forEach { item ->
+                    Column(Modifier.fillMaxWidth().background(PanelLight, RoundedCornerShape(10.dp)).padding(10.dp)) {
+                        Text(item.title, color = White, fontWeight = FontWeight.Bold)
+                        Text("${item.channelName} • ${item.start}–${item.end}", color = Gold, fontSize = 11.sp)
+                        TextButton(onClick = { onSave(programmes - item) }) { Text("REMOVE", color = Color(0xFFFF7777)) }
+                    }
+                }
+                Text("Channel", color = Gold, fontWeight = FontWeight.Bold)
+                channels.forEach { item ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = channel == item.name, onClick = { channel = item.name })
+                        Text(item.name, color = White, modifier = Modifier.clickable { channel = item.name })
+                    }
+                }
+                OutlinedTextField(value = title, onValueChange = { title = it; error = "" },
+                    label = { Text("Programme title") }, singleLine = true)
+                OutlinedTextField(value = start, onValueChange = { start = it; error = "" },
+                    label = { Text("Start time (HH:MM)") }, singleLine = true)
+                OutlinedTextField(value = end, onValueChange = { end = it; error = "" },
+                    label = { Text("End time (HH:MM)") }, singleLine = true)
+                if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), fontSize = 11.sp)
+                Button(onClick = {
+                    val timePattern = Regex("^([01]?[0-9]|2[0-3]):[0-5][0-9]$")
+                    when {
+                        channel.isBlank() -> error = "Add a channel first."
+                        title.isBlank() -> error = "Enter a programme title."
+                        !timePattern.matches(start.trim()) || !timePattern.matches(end.trim()) -> error = "Use 24-hour time, e.g. 19:30."
+                        else -> {
+                            onSave(programmes + Programme(channel, title.trim(), start.trim(), end.trim()))
+                            title = ""; start = ""; end = ""; error = ""
+                        }
+                    }
+                }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
+                    Text("ADD LISTING")
+                }
+                Text("Live programme data is not fetched automatically yet; connect a licensed EPG feed for automatic updates.", color = Muted, fontSize = 10.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("DONE", color = Gold) } }
     )
 }
