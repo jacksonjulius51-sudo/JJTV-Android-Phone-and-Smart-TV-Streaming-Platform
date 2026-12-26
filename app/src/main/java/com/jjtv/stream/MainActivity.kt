@@ -707,6 +707,14 @@ private fun ChannelCard(
             Column(Modifier.weight(1f).padding(horizontal = 13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(channel.name, color = White, fontSize = if (wide) 17.sp else 15.sp, fontWeight = FontWeight.Bold)
                 Text(channel.description, color = Muted, fontSize = if (wide) 12.sp else 10.sp, lineHeight = 15.sp)
+                val metadata = listOfNotNull(
+                    channel.sourceName?.takeIf { it.isNotBlank() },
+                    channel.country?.takeIf { it.isNotBlank() },
+                    channel.quality?.takeIf { it.isNotBlank() }
+                )
+                if (metadata.isNotEmpty()) {
+                    Text(metadata.joinToString(" • "), color = Muted, fontSize = 9.sp, lineHeight = 12.sp)
+                }
                 Text(channel.category.uppercase(), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             }
         }
