@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,10 +36,10 @@ private val White = Color(0xFFF7F8FC)
 data class Channel(val name: String, val category: String, val description: String)
 
 private val sampleChannels = listOf(
-    Channel("World News Demo", "News", "Catalogue placeholder • stream not configured"),
-    Channel("Sports Demo", "Sports", "Catalogue placeholder • stream not configured"),
-    Channel("Entertainment Demo", "Entertainment", "Catalogue placeholder • stream not configured"),
-    Channel("Movies Demo", "Movies", "Catalogue placeholder • stream not configured")
+    Channel("World News Demo", "News", "Demo catalogue entry • stream not configured"),
+    Channel("Sports Demo", "Sports", "Demo catalogue entry • stream not configured"),
+    Channel("Entertainment Demo", "Entertainment", "Demo catalogue entry • stream not configured"),
+    Channel("Movies Demo", "Movies", "Demo catalogue entry • stream not configured")
 )
 
 class MainActivity : ComponentActivity() {
@@ -50,23 +51,40 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun JJTVApp() {
+    val context = LocalContext.current
+    val preferences = remember { context.getSharedPreferences("jjtv_user_data", android.content.Context.MODE_PRIVATE) }
     var selected by remember { mutableStateOf("Home") }
     var category by remember { mutableStateOf("All") }
     var query by remember { mutableStateOf("") }
-    var favourites by remember { mutableStateOf(setOf<String>()) }
-    var notice by remember { mutableStateOf("Choose a channel to see its playback status.") }
+    var activeChannel by remember { mutableStateOf<Channel?>(null) }
+    var favourites by remember {
+        mutableStateOf(preferences.getStringSet("favourites", emptySet())?.toSet() ?: emptySet())
+    }
+    var recentNames by remember {
+        mutableStateOf(preferences.getString("recent_channels", "").orEmpty().split("|").filter { it.isNotBlank() })
+    }
     val categories = listOf("All", "News", "Sports", "Entertainment", "Movies")
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
+
+    LaunchedEffect(favourites) {
+        preferences.edit().putStringSet("favourites", favourites.toSet()).apply()
+    }
+    LaunchedEffect(recentNames) {
+        preferences.edit().putString("recent_channels", recentNames.joinToString("|")).apply()
+    }
+
     val matching = sampleChannels.filter {
         (category == "All" || it.category == category) &&
             (query.isBlank() || it.name.contains(query, ignoreCase = true) ||
                 it.category.contains(query, ignoreCase = true))
     }
-    val visible = when (selected) {
-        "Favourites" -> matching.filter { favourites.contains(it.name) }
-        "Live TV" -> matching
-        else -> matching
+    val visible = if (selected == "Favourites") matching.filter { favourites.contains(it.name) } else matching
+    val recentChannels = recentNames.mapNotNull { name -> sampleChannels.find { it.name == name } }
+
+    fun openChannel(channel: Channel) {
+        recentNames = (listOf(channel.name) + recentNames.filterNot { it == channel.name }).take(10)
+        activeChannel = channel
     }
-    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Gold, secondary = GoldDeep, background = Navy, surface = Panel,
@@ -78,85 +96,81 @@ fun JJTVApp() {
             ).statusBarsPadding()
         ) {
             Header(wide)
-            NavigationBar(selected = selected, onSelect = { selected = it }, wide = wide)
-
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(
-                    start = if (wide) 34.dp else 20.dp,
-                    end = if (wide) 34.dp else 20.dp,
-                    top = 18.dp,
-                    bottom = 28.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                if (selected == "Home") {
-                    item { HeroBanner(wide = wide, onWatch = { selected = "Live TV" }) }
-                    item { SearchBox(query = query, onQuery = { query = it }) }
-                    item { SectionHeading("PICK UP WHERE YOU LEFT OFF", "Continue watching") }
-                    item { ContinueWatching(wide) }
-                    item { SectionHeading("EXPLORE YOUR WORLD", "Browse by category") }
-                    item {
-                        CategoryRow(categories, category, wide) { category = it }
+            if (activeChannel != null) {
+                PlayerPlaceholder(channel = activeChannel!!, onBack = { activeChannel = null })
+            } else {
+                NavigationBar(selected = selected, onSelect = { selected = it; query = ""; category = "All" }, wide = wide)
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = if (wide) 34.dp else 20.dp,
+                        end = if (wide) 34.dp else 20.dp,
+                        top = 18.dp,
+                        bottom = 28.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    if (selected == "Home") {
+                        item { HeroBanner(wide = wide, onWatch = { selected = "Live TV" }) }
+                        item { SearchBox(query = query, onQuery = { query = it }) }
+                        if (recentChannels.isNotEmpty()) {
+                            item { SectionHeading("YOUR VIEWING HISTORY", "Continue watching") }
+                            item { ContinueWatching(recentChannels, wide, onOpen = { openChannel(it) }) }
+                        }
+                        item { SectionHeading("EXPLORE YOUR WORLD", "Browse by category") }
+                        item { CategoryRow(categories, category, wide) { category = it } }
+                        item { SectionHeading("ON YOUR SCREEN", "Featured channels") }
+                    } else {
+                        item {
+                            Text(
+                                if (selected == "Live TV") "LIVE TELEVISION" else "YOUR FAVOURITES",
+                                color = Gold, fontSize = 12.sp, letterSpacing = 2.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (selected == "Live TV") "Find something live." else "Your personal lineup.",
+                                color = White, fontSize = if (wide) 32.sp else 27.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        item { SearchBox(query = query, onQuery = { query = it }) }
+                        item { CategoryRow(categories, category, wide) { category = it } }
                     }
-                    item { SectionHeading("ON YOUR SCREEN", "Featured channels") }
-                } else {
+
+                    if (visible.isEmpty()) {
+                        item {
+                            EmptyState(
+                                if (selected == "Favourites") "No favourites yet" else "No matching channels",
+                                if (selected == "Favourites") "Tap the star on a channel to save it here."
+                                else "Try another search or category."
+                            )
+                        }
+                    } else {
+                        items(visible, key = { it.name }) { channel ->
+                            ChannelCard(
+                                channel = channel,
+                                wide = wide,
+                                favourite = favourites.contains(channel.name),
+                                onFavourite = {
+                                    favourites = if (favourites.contains(channel.name))
+                                        favourites - channel.name else favourites + channel.name
+                                },
+                                onPlay = { openChannel(channel) }
+                            )
+                        }
+                    }
+                    item {
+                        StatusNote(
+                            "Demo catalogue only. Channel playback requires a configured, authorised stream source. Favourites and viewing history are saved on this device."
+                        )
+                    }
                     item {
                         Text(
-                            when (selected) {
-                                "Live TV" -> "LIVE TELEVISION"
-                                "Favourites" -> "YOUR FAVOURITES"
-                                else -> "JJTV"
-                            },
-                            color = Gold, fontSize = 12.sp, letterSpacing = 2.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            when (selected) {
-                                "Live TV" -> "Find something live."
-                                "Favourites" -> "Your personal lineup."
-                                else -> "Discover JJTV"
-                            },
-                            color = White, fontSize = if (wide) 32.sp else 27.sp,
-                            fontWeight = FontWeight.Bold
+                            "JJTV  •  YOUR WORLD. ONE SCREEN.  •  BETA",
+                            color = Muted.copy(alpha = .75f), fontSize = 10.sp,
+                            letterSpacing = 1.sp, modifier = Modifier.padding(top = 4.dp)
                         )
                     }
-                    item { SearchBox(query = query, onQuery = { query = it }) }
-                    item { CategoryRow(categories, category, wide) { category = it } }
-                }
-
-                if (visible.isEmpty()) {
-                    item {
-                        EmptyState(
-                            if (selected == "Favourites") "No favourites yet" else "No matching channels",
-                            if (selected == "Favourites") "Tap the star on a channel to save it here."
-                            else "Try another search or category."
-                        )
-                    }
-                } else {
-                    items(visible) { channel ->
-                        ChannelCard(
-                            channel = channel,
-                            wide = wide,
-                            favourite = favourites.contains(channel.name),
-                            onFavourite = {
-                                favourites = if (favourites.contains(channel.name))
-                                    favourites - channel.name else favourites + channel.name
-                            },
-                            onPlay = {
-                                notice = "${channel.name}: this demo entry has no authorised stream configured yet."
-                            }
-                        )
-                    }
-                }
-
-                item { StatusNote(notice) }
-                item {
-                    Text(
-                        "JJTV  •  YOUR WORLD. ONE SCREEN.  •  BETA",
-                        color = Muted.copy(alpha = .75f), fontSize = 10.sp,
-                        letterSpacing = 1.sp, modifier = Modifier.padding(top = 4.dp)
-                    )
                 }
             }
         }
@@ -272,12 +286,12 @@ private fun SectionHeading(kicker: String, title: String) {
 }
 
 @Composable
-private fun ContinueWatching(wide: Boolean) {
+private fun ContinueWatching(channels: List<Channel>, wide: Boolean, onOpen: (Channel) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(listOf("News highlights", "Sports centre", "Entertainment")) { title ->
+        items(channels, key = { it.name }) { channel ->
             Column(
                 Modifier.width(if (wide) 230.dp else 190.dp).clip(RoundedCornerShape(17.dp))
-                    .background(Panel).clickable { }.focusable()
+                    .background(Panel).clickable { onOpen(channel) }.focusable()
             ) {
                 Box(
                     Modifier.fillMaxWidth().height(if (wide) 104.dp else 88.dp)
@@ -286,7 +300,7 @@ private fun ContinueWatching(wide: Boolean) {
                 ) {
                     Text("▶", color = Gold, fontSize = 29.sp)
                 }
-                Text(title, color = White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 12.dp))
+                Text(channel.name, color = White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 12.dp))
             }
         }
     }
@@ -319,22 +333,50 @@ private fun ChannelCard(
 ) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(Panel)
-            .clickable { onPlay() }.focusable().padding(if (wide) 19.dp else 14.dp),
+            .padding(if (wide) 19.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Row(
+            Modifier.weight(1f).clickable { onPlay() }.focusable(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(if (wide) 64.dp else 54.dp).clip(RoundedCornerShape(15.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF34465A), Color(0xFF202F43)))),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("▶", color = Gold, fontSize = 22.sp)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(channel.name, color = White, fontSize = if (wide) 17.sp else 15.sp, fontWeight = FontWeight.Bold)
+                Text(channel.description, color = Muted, fontSize = if (wide) 12.sp else 10.sp, lineHeight = 15.sp)
+                Text(channel.category.uppercase(), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            }
+        }
+        Text(if (favourite) "★" else "☆", color = Gold, fontSize = 24.sp, modifier = Modifier.clickable { onFavourite() }.focusable().padding(5.dp))
+    }
+}
+
+@Composable
+private fun PlayerPlaceholder(channel: Channel, onBack: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("‹  BACK TO JJTV", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onBack() }.focusable().padding(vertical = 8.dp))
         Box(
-            Modifier.size(if (wide) 64.dp else 54.dp).clip(RoundedCornerShape(15.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF34465A), Color(0xFF202F43)))),
+            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp))
+                .background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
-            Text("▶", color = Gold, fontSize = 22.sp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("▶", color = Gold, fontSize = 46.sp)
+                Text("PLAYER READY", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                Text("Waiting for an authorised stream source.", color = Muted, fontSize = 12.sp)
+            }
         }
-        Column(Modifier.weight(1f).padding(horizontal = 13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(channel.name, color = White, fontSize = if (wide) 17.sp else 15.sp, fontWeight = FontWeight.Bold)
-            Text(channel.description, color = Muted, fontSize = if (wide) 12.sp else 10.sp, lineHeight = 15.sp)
-            Text(channel.category.uppercase(), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        }
-        Text(if (favourite) "★" else "☆", color = Gold, fontSize = 24.sp, modifier = Modifier.clickable { onFavourite() }.padding(5.dp))
+        Text(channel.name, color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("This catalogue entry does not have a stream URL configured yet. Playback will become available when a permitted source is added.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
     }
 }
 
