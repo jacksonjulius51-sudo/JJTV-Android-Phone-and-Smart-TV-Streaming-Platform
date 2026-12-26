@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,7 +51,7 @@ private val GoldDeep = Color(0xFFD99A28)
 private val Muted = Color(0xFFAAB9CC)
 private val White = Color(0xFFF7F8FC)
 
-data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null)
+data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null)
 
 private fun isPlayableHttpUrl(value: String?): Boolean {
     if (value.isNullOrBlank()) return false
@@ -85,8 +87,13 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
             if (name.isBlank() || category.isBlank()) null else Channel(
                 name = name,
                 category = category,
-                description = "Cloud catalogue",
-                streamUrl = item.optString("streamUrl").takeIf { isPlayableHttpUrl(it) }
+                description = item.optString("description", "Cloud catalogue"),
+                streamUrl = item.optString("streamUrl").takeIf { isPlayableHttpUrl(it) },
+                logoUrl = item.optString("logoUrl").takeIf { isPlayableHttpUrl(it) },
+                country = item.optString("country").takeIf { it.isNotBlank() },
+                sourceName = item.optString("sourceName").takeIf { it.isNotBlank() },
+                sourceUrl = item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
+                quality = item.optString("quality").takeIf { it.isNotBlank() }
             )
         }
     } finally {
@@ -170,7 +177,12 @@ fun JJTVApp() {
                     val item = array.getJSONObject(index)
                     Channel(item.getString("name"), item.getString("category"),
                         item.optString("description", "Custom channel"),
-                        item.optString("streamUrl").takeIf { it.isNotBlank() })
+                        item.optString("streamUrl").takeIf { isPlayableHttpUrl(it) },
+                        item.optString("logoUrl").takeIf { isPlayableHttpUrl(it) },
+                        item.optString("country").takeIf { it.isNotBlank() },
+                        item.optString("sourceName").takeIf { it.isNotBlank() },
+                        item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
+                        item.optString("quality").takeIf { it.isNotBlank() })
                 }
             } catch (_: Exception) { sampleChannels }
         })
@@ -226,6 +238,9 @@ fun JJTVApp() {
             array.put(org.json.JSONObject().apply {
                 put("name", channel.name); put("category", channel.category)
                 put("description", channel.description); put("streamUrl", channel.streamUrl ?: "")
+                put("logoUrl", channel.logoUrl ?: ""); put("country", channel.country ?: "")
+                put("sourceName", channel.sourceName ?: ""); put("sourceUrl", channel.sourceUrl ?: "")
+                put("quality", channel.quality ?: "")
             })
         }
         preferences.edit().putString("channels_v1", array.toString()).apply()
@@ -684,6 +699,10 @@ private fun ChannelCard(
                 contentAlignment = Alignment.Center
             ) {
                 Text("▶", color = Gold, fontSize = 22.sp)
+                if (isPlayableHttpUrl(channel.logoUrl)) {
+                    AsyncImage(model = channel.logoUrl, contentDescription = "${channel.name} official logo",
+                        modifier = Modifier.fillMaxSize().padding(4.dp).clip(RoundedCornerShape(11.dp)), contentScale = ContentScale.Fit)
+                }
             }
             Column(Modifier.weight(1f).padding(horizontal = 13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(channel.name, color = White, fontSize = if (wide) 17.sp else 15.sp, fontWeight = FontWeight.Bold)
@@ -806,6 +825,11 @@ private fun ChannelManagerDialog(
     var name by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("News") }
     var url by remember { mutableStateOf("") }
+    var logoUrl by remember { mutableStateOf("") }
+    var country by remember { mutableStateOf("") }
+    var sourceName by remember { mutableStateOf("") }
+    var sourceUrl by remember { mutableStateOf("") }
+    var quality by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     val categories = listOf("News", "Sports", "Football", "Entertainment", "Movies", "Music", "Kids", "Documentary", "Other")
     fun beginEdit(channel: Channel?) {
@@ -813,6 +837,11 @@ private fun ChannelManagerDialog(
         name = channel?.name.orEmpty()
         category = channel?.category ?: "News"
         url = channel?.streamUrl.orEmpty()
+        logoUrl = channel?.logoUrl.orEmpty()
+        country = channel?.country.orEmpty()
+        sourceName = channel?.sourceName.orEmpty()
+        sourceUrl = channel?.sourceUrl.orEmpty()
+        quality = channel?.quality.orEmpty()
         error = ""
     }
     AlertDialog(
@@ -857,9 +886,13 @@ private fun ChannelManagerDialog(
                                 label = { Text(item, fontSize = 10.sp) })
                         }
                     }
-                    OutlinedTextField(value = url, onValueChange = { url = it.trim(); error = "" },
-                        label = { Text("Authorised HTTP(S) stream URL") }, singleLine = true)
-                    Text("Only add stream URLs you own or are authorised to distribute.", color = Muted, fontSize = 10.sp)
+                    OutlinedTextField(value = url, onValueChange = { url = it.trim(); error = "" }, label = { Text("Authorised HTTP(S) stream URL") }, singleLine = true)
+                    OutlinedTextField(value = logoUrl, onValueChange = { logoUrl = it.trim(); error = "" }, label = { Text("Official broadcaster logo URL (HTTPS)") }, singleLine = true)
+                    OutlinedTextField(value = country, onValueChange = { country = it; error = "" }, label = { Text("Country / region") }, singleLine = true)
+                    OutlinedTextField(value = sourceName, onValueChange = { sourceName = it; error = "" }, label = { Text("Official source / broadcaster name") }, singleLine = true)
+                    OutlinedTextField(value = sourceUrl, onValueChange = { sourceUrl = it.trim(); error = "" }, label = { Text("Official source information URL (HTTPS)") }, singleLine = true)
+                    OutlinedTextField(value = quality, onValueChange = { quality = it; error = "" }, label = { Text("Verified stream quality (e.g. HD)") }, singleLine = true)
+                    Text("Use genuine broadcaster artwork and source details. Only add streams you are authorised to distribute.", color = Muted, fontSize = 10.sp)
                     if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), fontSize = 11.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { editing = null; error = "" }) { Text("CANCEL", color = Muted) }
@@ -870,11 +903,16 @@ private fun ChannelManagerDialog(
                                 cleanName.isBlank() -> error = "Enter a channel name."
                                 cleanUrl.isNotBlank() && !isPlayableHttpUrl(cleanUrl) ->
                                     error = "Use a valid HTTP(S) stream URL. YouTube links are not supported."
+                                logoUrl.isNotBlank() && !isPlayableHttpUrl(logoUrl) -> error = "Logo must use a valid HTTP(S) image URL."
+                                sourceUrl.isNotBlank() && !isPlayableHttpUrl(sourceUrl) -> error = "Source information URL must be valid HTTP(S)."
                                 channels.any { it.name.equals(cleanName, true) && it.name != editing?.name } ->
                                     error = "A channel with this name already exists."
                                 else -> {
-                                    val channel = Channel(cleanName, category, "Custom channel",
-                                        cleanUrl.takeIf { it.isNotBlank() })
+                                    val channel = Channel(name = cleanName, category = category,
+                                        description = listOfNotNull(country.trim().takeIf { it.isNotBlank() }, quality.trim().takeIf { it.isNotBlank() }).joinToString(" • ").ifBlank { "Custom channel" },
+                                        streamUrl = cleanUrl.takeIf { it.isNotBlank() }, logoUrl = logoUrl.takeIf { it.isNotBlank() },
+                                        country = country.trim().takeIf { it.isNotBlank() }, sourceName = sourceName.trim().takeIf { it.isNotBlank() },
+                                        sourceUrl = sourceUrl.takeIf { it.isNotBlank() }, quality = quality.trim().takeIf { it.isNotBlank() })
                                     val updated = if (editing == null) channels + channel
                                         else channels.map { if (it.name == editing?.name) channel else it }
                                     onSave(updated)
