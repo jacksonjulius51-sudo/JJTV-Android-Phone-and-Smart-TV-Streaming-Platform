@@ -16,7 +16,7 @@ Only add streams that JJTV is authorised to distribute.
 1. Create a Cloudflare account and open Workers & Pages.
 2. Create a D1 database named jjtv-production.
 3. Replace the placeholder database_id in wrangler.toml with the D1 database ID.
-4. From this directory, run `npx wrangler d1 execute jjtv-production --remote --file= schema.sql` (remove the space after `file=` when entering the command), or apply the schema through the D1 console.
+4. From this directory, run `npx wrangler d1 execute jjtv-production --remote --file=schema.sql`, or apply the schema through the D1 console.
 5. Create a Worker secret named ADMIN_API_TOKEN with a random value of at least 32 characters. Never commit this value.
 6. Deploy the Worker with Wrangler or connect the GitHub repository in the Cloudflare dashboard and set the Worker root directory to `cloudflare/worker`.
 7. Set ALLOWED_ORIGIN to the exact trusted web origin before enabling browser-based admin access.
