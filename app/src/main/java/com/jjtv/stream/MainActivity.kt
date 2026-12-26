@@ -23,6 +23,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 
 private val Navy = Color(0xFF050D19)
 private val NavyTop = Color(0xFF102541)
@@ -33,7 +37,7 @@ private val GoldDeep = Color(0xFFD99A28)
 private val Muted = Color(0xFFAAB9CC)
 private val White = Color(0xFFF7F8FC)
 
-data class Channel(val name: String, val category: String, val description: String)
+data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null)
 
 private val sampleChannels = listOf(
     Channel("World News Demo", "News", "Demo catalogue entry • stream not configured"),
@@ -359,24 +363,59 @@ private fun ChannelCard(
 
 @Composable
 private fun PlayerPlaceholder(channel: Channel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val streamUrl = channel.streamUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+    val player = remember(streamUrl) {
+        streamUrl?.let { url ->
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(url))
+                prepare()
+                playWhenReady = false
+            }
+        }
+    }
+    DisposableEffect(player) {
+        onDispose { player?.release() }
+    }
+
     Column(
         Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text("‹  BACK TO JJTV", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onBack() }.focusable().padding(vertical = 8.dp))
-        Box(
-            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp))
-                .background(Color.Black),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("▶", color = Gold, fontSize = 46.sp)
-                Text("PLAYER READY", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                Text("Waiting for an authorised stream source.", color = Muted, fontSize = 12.sp)
+        if (player != null) {
+            AndroidView(
+                factory = { viewContext ->
+                    PlayerView(viewContext).apply {
+                        this.player = player
+                        useController = true
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { it.player = player },
+                modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp))
+            )
+        } else {
+            Box(
+                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp)).background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("▶", color = Gold, fontSize = 46.sp)
+                    Text("STREAM NOT CONFIGURED", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
+                    Text("Add an authorised HTTP(S) stream URL to enable playback.", color = Muted, fontSize = 12.sp)
+                }
             }
         }
         Text(channel.name, color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("This catalogue entry does not have a stream URL configured yet. Playback will become available when a permitted source is added.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        Text(
+            if (player != null) "Media3 player loaded. Press play to start the configured stream."
+            else "This catalogue entry has no stream URL yet. The player is ready to use when a permitted source is configured.",
+            color = Muted, fontSize = 13.sp, lineHeight = 19.sp
+        )
     }
 }
 
