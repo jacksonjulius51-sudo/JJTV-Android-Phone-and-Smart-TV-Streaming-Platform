@@ -92,7 +92,7 @@ fun JJTVApp() {
     var recentNames by remember {
         mutableStateOf(preferences.getString("recent_channels", "").orEmpty().split("|").filter { it.isNotBlank() })
     }
-    val categories = listOf("All", "News", "Sports", "Entertainment", "Movies")
+    val categories = (listOf("All", "News", "Sports", "Entertainment", "Movies") + channels.map { it.category }).distinct()
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
 
     LaunchedEffect(favourites) {
@@ -155,7 +155,7 @@ fun JJTVApp() {
             SearchBox(query = query, onQuery = { query = it })
             // Keep the live player docked above the scrolling channel list.
             if (activeChannel != null) {
-                PlayerPlaceholder(channel = activeChannel!!, wide = wide, onBack = { activeChannel = null })
+                PlayerPlaceholder(channel = activeChannel!!, wide = wide, autoplay = autoplay, showHints = showPlaybackHints, onBack = { activeChannel = null })
             }
             LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -486,7 +486,7 @@ private fun ChannelCard(
 }
 
 @Composable
-private fun PlayerPlaceholder(channel: Channel, wide: Boolean, onBack: () -> Unit) {
+private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val streamUrl = channel.streamUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
     val player = remember(streamUrl) {
@@ -494,7 +494,7 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, onBack: () -> Uni
             ExoPlayer.Builder(context).build().apply {
                 setMediaItem(MediaItem.fromUri(url))
                 prepare()
-                playWhenReady = false
+                playWhenReady = autoplay
             }
         }
     }
@@ -544,7 +544,7 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, onBack: () -> Uni
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("▶", color = Gold, fontSize = 34.sp)
                     Text("STREAM NOT CONFIGURED", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
-                    Text("Add an authorised HTTP(S) stream URL to enable playback.", color = Muted, fontSize = 11.sp)
+                    if (showHints) Text("Add an authorised HTTP(S) stream URL to enable playback.", color = Muted, fontSize = 11.sp)
                 }
             }
         }
