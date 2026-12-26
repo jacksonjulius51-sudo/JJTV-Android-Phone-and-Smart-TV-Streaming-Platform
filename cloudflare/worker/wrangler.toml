@@ -5,7 +5,7 @@ compatibility_date = "2026-12-27"
 [[d1_databases]]
 binding = "DB"
 database_name = "jjtv-production"
-database_id = "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+database_id = "0c2927e3-b203-460f-99ac-7292d4e64c5a"
 migrations_dir = "migrations"
 
 [vars]
