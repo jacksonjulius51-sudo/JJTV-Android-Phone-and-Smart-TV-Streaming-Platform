@@ -63,6 +63,28 @@ fun JJTVApp() {
     var query by remember { mutableStateOf("") }
     var activeChannel by remember { mutableStateOf<Channel?>(null) }
     var menuDialog by remember { mutableStateOf<String?>(null) }
+    var showChannelManager by remember { mutableStateOf(false) }
+    var showAppSettings by remember { mutableStateOf(false) }
+    var channels by remember {
+        mutableStateOf(run {
+            val stored = preferences.getString("channels_v1", null)
+            if (stored.isNullOrBlank()) sampleChannels else try {
+                val array = org.json.JSONArray(stored)
+                (0 until array.length()).map { index ->
+                    val item = array.getJSONObject(index)
+                    Channel(item.getString("name"), item.getString("category"),
+                        item.optString("description", "Custom channel"),
+                        item.optString("streamUrl").takeIf { it.isNotBlank() })
+                }
+            } catch (_: Exception) { sampleChannels }
+        })
+    }
+    var autoplay by remember { mutableStateOf(preferences.getBoolean("autoplay", false)) }
+    var showPlaybackHints by remember { mutableStateOf(preferences.getBoolean("playback_hints", true)) }
+    BackHandler(enabled = showChannelManager || showAppSettings) {
+        showChannelManager = false
+        showAppSettings = false
+    }
     BackHandler(enabled = activeChannel != null) { activeChannel = null }
     var favourites by remember {
         mutableStateOf(preferences.getStringSet("favourites", emptySet())?.toSet() ?: emptySet())
@@ -80,13 +102,28 @@ fun JJTVApp() {
         preferences.edit().putString("recent_channels", recentNames.joinToString("|")).apply()
     }
 
-    val matching = sampleChannels.filter {
+    LaunchedEffect(channels) {
+        val array = org.json.JSONArray()
+        channels.forEach { channel ->
+            array.put(org.json.JSONObject().apply {
+                put("name", channel.name); put("category", channel.category)
+                put("description", channel.description); put("streamUrl", channel.streamUrl ?: "")
+            })
+        }
+        preferences.edit().putString("channels_v1", array.toString()).apply()
+    }
+    LaunchedEffect(autoplay, showPlaybackHints) {
+        preferences.edit().putBoolean("autoplay", autoplay)
+            .putBoolean("playback_hints", showPlaybackHints).apply()
+    }
+
+    val matching = channels.filter {
         (category == "All" || it.category == category) &&
             (query.isBlank() || it.name.contains(query, ignoreCase = true) ||
                 it.category.contains(query, ignoreCase = true))
     }
     val visible = if (selected == "Favourites") matching.filter { favourites.contains(it.name) } else matching
-    val recentChannels = recentNames.mapNotNull { name -> sampleChannels.find { it.name == name } }
+    val recentChannels = recentNames.mapNotNull { name -> channels.find { it.name == name } }
 
     fun openChannel(channel: Channel) {
         recentNames = (listOf(channel.name) + recentNames.filterNot { it == channel.name }).take(10)
@@ -106,6 +143,8 @@ fun JJTVApp() {
             Header(wide, onMenuAction = { action ->
                 when (action) {
                     "All channels" -> { selected = "Live TV"; category = "All"; query = "" }
+                    "Channel settings" -> showChannelManager = true
+                    "App settings" -> showAppSettings = true
                     "News", "Sports", "Entertainment", "Movies" -> { selected = "Live TV"; category = action; query = "" }
                     "Favourites" -> { selected = "Favourites"; category = "All"; query = "" }
                     else -> menuDialog = action
@@ -189,6 +228,28 @@ fun JJTVApp() {
                     }
                 }
         }
+        if (showChannelManager) {
+            ChannelManagerDialog(
+                channels = channels,
+                onDismiss = { showChannelManager = false },
+                onSave = { updated -> channels = updated },
+                onDelete = { name ->
+                    channels = channels.filterNot { it.name == name }
+                    favourites = favourites - name
+                    recentNames = recentNames.filterNot { it == name }
+                    if (activeChannel?.name == name) activeChannel = null
+                }
+            )
+        }
+        if (showAppSettings) {
+            AppSettingsDialog(
+                autoplay = autoplay,
+                hints = showPlaybackHints,
+                onAutoplay = { autoplay = it },
+                onHints = { showPlaybackHints = it },
+                onDismiss = { showAppSettings = false }
+            )
+        }
         if (menuDialog != null) {
             AlertDialog(
                 onDismissRequest = { menuDialog = null },
@@ -198,8 +259,8 @@ fun JJTVApp() {
                 title = { Text(menuDialog ?: "JJTV") },
                 text = {
                     Text(when (menuDialog) {
-                        "Channel settings" -> "Channel management is being prepared. The current catalogue contains demo entries only. Authorised stream-source management is not yet connected."
-                        "App settings" -> "App preferences such as playback, language, appearance and parental controls will be added here. Existing playback, favourites and viewing history remain available."
+                        "Channel settings" -> "Open channel manager to add, edit or remove channel entries and configure authorised HTTP(S) streams."
+                        "App settings" -> "Open app settings to configure playback preferences."
                         "Admin access" -> "Admin sign-in is not configured yet. No administrator account or remote channel-management service is currently connected."
                         else -> "JJTV support and app information."
                     })
@@ -506,4 +567,140 @@ private fun EmptyState(title: String, message: String) {
 @Composable
 private fun StatusNote(message: String) {
     Text(message, color = Muted, fontSize = 11.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().background(Panel.copy(alpha = .7f), RoundedCornerShape(12.dp)).padding(13.dp))
+}
+
+
+@Composable
+private fun ChannelManagerDialog(
+    channels: List<Channel>,
+    onDismiss: () -> Unit,
+    onSave: (List<Channel>) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    var editing by remember { mutableStateOf<Channel?>(null) }
+    var name by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("News") }
+    var url by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    val categories = listOf("News", "Sports", "Entertainment", "Movies", "Kids", "Documentary", "Music", "Other")
+    fun beginEdit(channel: Channel?) {
+        editing = channel
+        name = channel?.name.orEmpty()
+        category = channel?.category ?: "News"
+        url = channel?.streamUrl.orEmpty()
+        error = ""
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = Gold,
+        textContentColor = White,
+        title = { Text(if (editing == null) "CHANNEL MANAGER" else "EDIT CHANNEL") },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (editing == null) {
+                    Text("Manage your local channel catalogue", color = Muted, fontSize = 12.sp)
+                    if (channels.isEmpty()) Text("No channels added yet.", color = Muted)
+                    channels.forEach { channel ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(channel.name, color = White, fontWeight = FontWeight.Bold)
+                                Text("${channel.category} • ${if (channel.streamUrl.isNullOrBlank()) "No stream URL" else "Stream configured"}",
+                                    color = Muted, fontSize = 10.sp)
+                            }
+                            TextButton(onClick = { beginEdit(channel) }) { Text("EDIT", color = Gold) }
+                            TextButton(onClick = { onDelete(channel.name) }) { Text("DELETE", color = Color(0xFFFF7777)) }
+                        }
+                        HorizontalDivider(color = Muted.copy(alpha = .2f))
+                    }
+                    Button(onClick = { beginEdit(null) }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
+                        Text("＋ ADD CHANNEL")
+                    }
+                } else {
+                    OutlinedTextField(value = name, onValueChange = { name = it; error = "" },
+                        label = { Text("Channel name") }, singleLine = true)
+                    Text("Category", color = Muted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        categories.take(4).forEach { item ->
+                            FilterChip(selected = category == item, onClick = { category = item },
+                                label = { Text(item, fontSize = 10.sp) })
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        categories.drop(4).forEach { item ->
+                            FilterChip(selected = category == item, onClick = { category = item },
+                                label = { Text(item, fontSize = 10.sp) })
+                        }
+                    }
+                    OutlinedTextField(value = url, onValueChange = { url = it.trim(); error = "" },
+                        label = { Text("Authorised HTTP(S) stream URL") }, singleLine = true)
+                    Text("Only add stream URLs you own or are authorised to distribute.", color = Muted, fontSize = 10.sp)
+                    if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { editing = null; error = "" }) { Text("CANCEL", color = Muted) }
+                        Button(onClick = {
+                            val cleanName = name.trim()
+                            val cleanUrl = url.trim()
+                            when {
+                                cleanName.isBlank() -> error = "Enter a channel name."
+                                cleanUrl.isNotBlank() && !(cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) ->
+                                    error = "Stream URL must begin with http:// or https://."
+                                channels.any { it.name.equals(cleanName, true) && it.name != editing?.name } ->
+                                    error = "A channel with this name already exists."
+                                else -> {
+                                    val channel = Channel(cleanName, category, "Custom channel",
+                                        cleanUrl.takeIf { it.isNotBlank() })
+                                    val updated = if (editing == null) channels + channel
+                                        else channels.map { if (it.name == editing?.name) channel else it }
+                                    onSave(updated)
+                                    editing = null
+                                    error = ""
+                                }
+                            }
+                        }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
+                            Text("SAVE")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("DONE", color = Gold) } }
+    )
+}
+
+@Composable
+private fun AppSettingsDialog(
+    autoplay: Boolean,
+    hints: Boolean,
+    onAutoplay: (Boolean) -> Unit,
+    onHints: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = Gold,
+        textContentColor = White,
+        title = { Text("APP SETTINGS") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Autoplay selected stream", color = White, fontWeight = FontWeight.Bold)
+                        Text("Playback starts automatically when a channel is opened.", color = Muted, fontSize = 11.sp)
+                    }
+                    Switch(checked = autoplay, onCheckedChange = onAutoplay)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Playback guidance", color = White, fontWeight = FontWeight.Bold)
+                        Text("Show helpful playback status messages.", color = Muted, fontSize = 11.sp)
+                    }
+                    Switch(checked = hints, onCheckedChange = onHints)
+                }
+                Text("These preferences are stored on this device. Secure online admin accounts and cloud sync require a backend.", color = Muted, fontSize = 10.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("DONE", color = Gold) } }
+    )
 }
