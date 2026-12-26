@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -597,7 +599,7 @@ private fun ChannelManagerDialog(
         textContentColor = White,
         title = { Text(if (editing == null) "CHANNEL MANAGER" else "EDIT CHANNEL") },
         text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (editing == null) {
                     Text("Manage your local channel catalogue", color = Muted, fontSize = 12.sp)
                     if (channels.isEmpty()) Text("No channels added yet.", color = Muted)
