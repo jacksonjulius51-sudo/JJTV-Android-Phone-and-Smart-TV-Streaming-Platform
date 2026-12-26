@@ -142,7 +142,6 @@ fun JJTVApp() {
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        item { SearchBox(query = query, onQuery = { query = it }) }
                         item { CategoryRow(categories, category, wide) { category = it } }
                     }
 
