@@ -113,7 +113,7 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
     var logo: String? = null
     var country: String? = null
     var quality: String? = null
-    val attribute = Regex("""([\\w-]+)="([^"]*)"""")
+    val attribute = Regex("([\\w-]+)=\"([^\"]*)\"")
     text.lineSequence().forEach { raw ->
         val line = raw.trim()
         when {
@@ -126,13 +126,13 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                 category = attrs["group-title"]?.takeIf { it.isNotBlank() } ?: "General"
                 logo = attrs["tvg-logo"]?.takeIf { isPlayableHttpUrl(it) }
                 country = attrs["tvg-country"]?.takeIf { it.isNotBlank() }
-                quality = Regex("""(?i)\\b(4k|2160p|1080p|720p|480p|hd|sd)\\b""")
+                quality = Regex("(?i)\\b(4k|2160p|1080p|720p|480p|hd|sd)\\b")
                     .find(name)?.value?.uppercase()
             }
             line.isNotBlank() && !line.startsWith("#") -> {
                 if (name.isNotBlank() && isPlayableHttpUrl(line)) {
                     result += Channel(
-                        name = name.replace(Regex("""\\s*\\((?:4K|2160P|1080P|720P|480P|HD|SD)\\)\\s*$""", RegexOption.IGNORE_CASE), "").trim(),
+                        name = name.replace(Regex("\\s*\\((?:4K|2160P|1080P|720P|480P|HD|SD)\\)\\s*$", RegexOption.IGNORE_CASE), "").trim(),
                         category = category,
                         description = "Public playlist entry • verify availability in player",
                         streamUrl = line,
