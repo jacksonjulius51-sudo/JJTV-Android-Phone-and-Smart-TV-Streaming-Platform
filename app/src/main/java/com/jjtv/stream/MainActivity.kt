@@ -5,24 +5,32 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Navy = Color(0xFF071426)
-private val Panel = Color(0xFF10243D)
+private val Navy = Color(0xFF050D19)
+private val NavyTop = Color(0xFF102541)
+private val Panel = Color(0xFF132943)
+private val PanelLight = Color(0xFF1B3552)
 private val Gold = Color(0xFFFFC857)
-private val Muted = Color(0xFF9FB0C5)
+private val GoldDeep = Color(0xFFD99A28)
+private val Muted = Color(0xFFAAB9CC)
+private val White = Color(0xFFF7F8FC)
 
 data class Channel(val name: String, val category: String, val description: String)
 
@@ -44,85 +52,306 @@ class MainActivity : ComponentActivity() {
 fun JJTVApp() {
     var selected by remember { mutableStateOf("Home") }
     var category by remember { mutableStateOf("All") }
+    var query by remember { mutableStateOf("") }
+    var favourites by remember { mutableStateOf(setOf<String>()) }
+    var notice by remember { mutableStateOf("Choose a channel to see its playback status.") }
     val categories = listOf("All", "News", "Sports", "Entertainment", "Movies")
-    val visible = sampleChannels.filter { category == "All" || it.category == category }
+    val matching = sampleChannels.filter {
+        (category == "All" || it.category == category) &&
+            (query.isBlank() || it.name.contains(query, ignoreCase = true) ||
+                it.category.contains(query, ignoreCase = true))
+    }
+    val visible = when (selected) {
+        "Favourites" -> matching.filter { favourites.contains(it.name) }
+        "Live TV" -> matching
+        else -> matching
+    }
+    val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
 
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Gold, background = Navy, surface = Panel,
-        onPrimary = Navy, onBackground = Color.White, onSurface = Color.White
+        primary = Gold, secondary = GoldDeep, background = Navy, surface = Panel,
+        onPrimary = Navy, onBackground = White, onSurface = White
     )) {
         Column(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(Color(0xFF102A49), Navy, Color(0xFF050D18)))
+                Brush.verticalGradient(listOf(NavyTop, Navy, Color(0xFF030812)))
             ).statusBarsPadding()
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("JJTV", color = Gold, fontSize = 30.sp, fontWeight = FontWeight.Black)
-                    Text("YOUR WORLD. ONE SCREEN.", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
-                }
-                Surface(color = Gold.copy(alpha = .13f), shape = RoundedCornerShape(50)) {
-                    Text("BETA", color = Gold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Home", "Live TV", "Favourites").forEach { tab ->
-                    Surface(
-                        color = if (selected == tab) Gold else Panel,
-                        shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.clickable { selected = tab }
-                    ) {
-                        Text(tab, color = if (selected == tab) Navy else Color.White,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    }
-                }
-            }
-
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 22.dp)) {
-                Text("STREAM WITHOUT LIMITS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                Text("Entertainment,\nbeautifully connected.", color = Color.White, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
-                Text("Built for Android phones and the big screen.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-            }
-
-            Text("EXPLORE CHANNELS", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                modifier = Modifier.padding(start = 20.dp, bottom = 10.dp))
-            androidx.compose.foundation.lazy.LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(categories) { item ->
-                    FilterChip(selected = category == item, onClick = { category = item }, label = { Text(item) })
-                }
-            }
+            Header(wide)
+            NavigationBar(selected = selected, onSelect = { selected = it }, wide = wide)
 
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(
+                    start = if (wide) 34.dp else 20.dp,
+                    end = if (wide) 34.dp else 20.dp,
+                    top = 18.dp,
+                    bottom = 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                items(visible) { channel ->
-                    Surface(color = Panel.copy(alpha = .92f), shape = RoundedCornerShape(16.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(46.dp).background(Gold.copy(alpha = .14f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                                Text("▶", color = Gold, fontSize = 18.sp)
+                if (selected == "Home") {
+                    item { HeroBanner(wide = wide, onWatch = { selected = "Live TV" }) }
+                    item { SearchBox(query = query, onQuery = { query = it }) }
+                    item { SectionHeading("PICK UP WHERE YOU LEFT OFF", "Continue watching") }
+                    item { ContinueWatching(wide) }
+                    item { SectionHeading("EXPLORE YOUR WORLD", "Browse by category") }
+                    item {
+                        CategoryRow(categories, category, wide) { category = it }
+                    }
+                    item { SectionHeading("ON YOUR SCREEN", "Featured channels") }
+                } else {
+                    item {
+                        Text(
+                            when (selected) {
+                                "Live TV" -> "LIVE TELEVISION"
+                                "Favourites" -> "YOUR FAVOURITES"
+                                else -> "JJTV"
+                            },
+                            color = Gold, fontSize = 12.sp, letterSpacing = 2.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            when (selected) {
+                                "Live TV" -> "Find something live."
+                                "Favourites" -> "Your personal lineup."
+                                else -> "Discover JJTV"
+                            },
+                            color = White, fontSize = if (wide) 32.sp else 27.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    item { SearchBox(query = query, onQuery = { query = it }) }
+                    item { CategoryRow(categories, category, wide) { category = it } }
+                }
+
+                if (visible.isEmpty()) {
+                    item {
+                        EmptyState(
+                            if (selected == "Favourites") "No favourites yet" else "No matching channels",
+                            if (selected == "Favourites") "Tap the star on a channel to save it here."
+                            else "Try another search or category."
+                        )
+                    }
+                } else {
+                    items(visible) { channel ->
+                        ChannelCard(
+                            channel = channel,
+                            wide = wide,
+                            favourite = favourites.contains(channel.name),
+                            onFavourite = {
+                                favourites = if (favourites.contains(channel.name))
+                                    favourites - channel.name else favourites + channel.name
+                            },
+                            onPlay = {
+                                notice = "${channel.name}: this demo entry has no authorised stream configured yet."
                             }
-                            Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                                Text(channel.name, color = Color.White, fontWeight = FontWeight.Bold)
-                                Text(channel.description, color = Muted, fontSize = 11.sp)
-                            }
-                            Text(channel.category.uppercase(), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        }
+                        )
                     }
                 }
+
+                item { StatusNote(notice) }
+                item {
+                    Text(
+                        "JJTV  •  YOUR WORLD. ONE SCREEN.  •  BETA",
+                        color = Muted.copy(alpha = .75f), fontSize = 10.sp,
+                        letterSpacing = 1.sp, modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
             }
-            Text("JJTV • Initial build • Live streams will appear after authorised sources are configured",
-                color = Muted, fontSize = 10.sp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(12.dp))
         }
     }
+}
+
+@Composable
+private fun Header(wide: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = if (wide) 34.dp else 22.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("JJTV", color = Gold, fontSize = if (wide) 38.sp else 32.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
+            Text("YOUR WORLD. ONE SCREEN.", color = Muted, fontSize = 9.sp, letterSpacing = 2.2.sp)
+        }
+        Surface(color = Gold.copy(alpha = .14f), shape = RoundedCornerShape(50)) {
+            Text("✦  PREMIUM BETA", color = Gold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
+        }
+    }
+}
+
+@Composable
+private fun NavigationBar(selected: String, onSelect: (String) -> Unit, wide: Boolean) {
+    val tabs = listOf("Home", "Live TV", "Favourites")
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = if (wide) 26.dp else 14.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        tabs.forEach { tab ->
+            val active = selected == tab
+            Surface(
+                color = if (active) Gold else Color.Transparent,
+                contentColor = if (active) Navy else White,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                    .clickable { onSelect(tab) }.focusable()
+            ) {
+                Text(
+                    text = when (tab) {
+                        "Home" -> "⌂   Home"
+                        "Live TV" -> "◉   Live TV"
+                        else -> "☆   Favourites"
+                    },
+                    modifier = Modifier.padding(vertical = if (wide) 15.dp else 13.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    fontSize = if (wide) 15.sp else 13.sp, fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroBanner(wide: Boolean, onWatch: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().height(if (wide) 270.dp else 220.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF31445A), Color(0xFF172B43), Color(0xFF080F1C))))
+            .padding(if (wide) 28.dp else 22.dp)
+    ) {
+        Column(
+            Modifier.align(Alignment.CenterStart).fillMaxWidth(.88f),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Surface(color = Gold.copy(alpha = .18f), shape = RoundedCornerShape(50)) {
+                Text("✦  THE JJTV EXPERIENCE", color = Gold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            }
+            Text("Your world.\nOne screen.", color = White, fontSize = if (wide) 38.sp else 31.sp, lineHeight = if (wide) 43.sp else 36.sp, fontWeight = FontWeight.Black)
+            Text("Live television, entertainment and more — together.", color = Muted, fontSize = if (wide) 14.sp else 12.sp)
+            Surface(
+                color = Gold, contentColor = Navy, shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.padding(top = 5.dp).clickable { onWatch() }.focusable()
+            ) {
+                Text("EXPLORE LIVE TV   ›", modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp), fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = .5.sp)
+            }
+        }
+        Text("JJ", color = Gold.copy(alpha = .08f), fontSize = if (wide) 150.sp else 120.sp, fontWeight = FontWeight.Black, modifier = Modifier.align(Alignment.BottomEnd))
+    }
+}
+
+@Composable
+private fun SearchBox(query: String, onQuery: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+            .background(Panel).padding(horizontal = 15.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("⌕", color = Gold, fontSize = 23.sp, modifier = Modifier.padding(end = 10.dp))
+        BasicTextField(
+            value = query, onValueChange = onQuery,
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(color = White, fontSize = 14.sp),
+            decorationBox = { inner ->
+                if (query.isEmpty()) Text("Search channels and categories", color = Muted, fontSize = 13.sp)
+                inner()
+            }
+        )
+        if (query.isNotEmpty()) {
+            Text("CLEAR", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onQuery("") })
+        }
+    }
+}
+
+@Composable
+private fun SectionHeading(kicker: String, title: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(kicker, color = Gold, fontSize = 9.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ContinueWatching(wide: Boolean) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(listOf("News highlights", "Sports centre", "Entertainment")) { title ->
+            Column(
+                Modifier.width(if (wide) 230.dp else 190.dp).clip(RoundedCornerShape(17.dp))
+                    .background(Panel).clickable { }.focusable()
+            ) {
+                Box(
+                    Modifier.fillMaxWidth().height(if (wide) 104.dp else 88.dp)
+                        .background(Brush.linearGradient(listOf(PanelLight, Color(0xFF263D55)))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("▶", color = Gold, fontSize = 29.sp)
+                }
+                Text(title, color = White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryRow(categories: List<String>, category: String, wide: Boolean, onSelect: (String) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        items(categories) { item ->
+            val active = category == item
+            Surface(
+                color = if (active) Gold else Panel,
+                contentColor = if (active) Navy else Muted,
+                shape = RoundedCornerShape(13.dp),
+                modifier = Modifier.clickable { onSelect(item) }.focusable()
+            ) {
+                Text(item, modifier = Modifier.padding(horizontal = if (wide) 20.dp else 15.dp, vertical = 11.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelCard(
+    channel: Channel,
+    wide: Boolean,
+    favourite: Boolean,
+    onFavourite: () -> Unit,
+    onPlay: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(Panel)
+            .clickable { onPlay() }.focusable().padding(if (wide) 19.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(if (wide) 64.dp else 54.dp).clip(RoundedCornerShape(15.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF34465A), Color(0xFF202F43)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("▶", color = Gold, fontSize = 22.sp)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(channel.name, color = White, fontSize = if (wide) 17.sp else 15.sp, fontWeight = FontWeight.Bold)
+            Text(channel.description, color = Muted, fontSize = if (wide) 12.sp else 10.sp, lineHeight = 15.sp)
+            Text(channel.category.uppercase(), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        }
+        Text(if (favourite) "★" else "☆", color = Gold, fontSize = 24.sp, modifier = Modifier.clickable { onFavourite() }.padding(5.dp))
+    }
+}
+
+@Composable
+private fun EmptyState(title: String, message: String) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("✦", color = Gold, fontSize = 28.sp)
+        Text(title, color = White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(message, color = Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun StatusNote(message: String) {
+    Text(message, color = Muted, fontSize = 11.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().background(Panel.copy(alpha = .7f), RoundedCornerShape(12.dp)).padding(13.dp))
 }
