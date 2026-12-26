@@ -1,9 +1,13 @@
 package com.jjtv.stream
 
 import android.os.Bundle
+import android.content.Intent
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -63,6 +67,19 @@ fun JJTVApp() {
     var selected by remember { mutableStateOf("Home") }
     var category by remember { mutableStateOf("All") }
     var query by remember { mutableStateOf("") }
+    val voiceSearchLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) query = spoken
+        }
+    }
+    fun startVoiceSearch() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a channel or category")
+        }
+        try { voiceSearchLauncher.launch(intent) } catch (_: Exception) { menuDialog = "Voice search unavailable" }
+    }
     var activeChannel by remember { mutableStateOf<Channel?>(null) }
     var menuDialog by remember { mutableStateOf<String?>(null) }
     var showChannelManager by remember { mutableStateOf(false) }
@@ -154,7 +171,7 @@ fun JJTVApp() {
             })
             NavigationBar(selected = selected, onSelect = { selected = it; query = ""; category = "All" }, wide = wide)
             // Search stays pinned while the channel catalogue scrolls underneath.
-            SearchBox(query = query, onQuery = { query = it })
+            SearchBox(query = query, onQuery = { query = it }, onVoice = { startVoiceSearch() })
             // Keep the live player docked above the scrolling channel list.
             if (activeChannel != null) {
                 PlayerPlaceholder(channel = activeChannel!!, wide = wide, autoplay = autoplay, showHints = showPlaybackHints, onBack = { activeChannel = null })
@@ -384,7 +401,7 @@ private fun HeroBanner(wide: Boolean, onWatch: () -> Unit) {
 }
 
 @Composable
-private fun SearchBox(query: String, onQuery: (String) -> Unit) {
+private fun SearchBox(query: String, onQuery: (String) -> Unit, onVoice: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
             .background(Panel).padding(horizontal = 15.dp, vertical = 13.dp),
@@ -401,6 +418,7 @@ private fun SearchBox(query: String, onQuery: (String) -> Unit) {
                 inner()
             }
         )
+        Text("🎙", color = Gold, fontSize = 18.sp, modifier = Modifier.clickable { onVoice() }.focusable().padding(horizontal = 8.dp))
         if (query.isNotEmpty()) {
             Text("CLEAR", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onQuery("") })
         }
