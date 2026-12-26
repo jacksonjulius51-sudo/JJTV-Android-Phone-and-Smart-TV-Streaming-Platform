@@ -103,6 +103,7 @@ fun JJTVApp() {
     var selected by remember { mutableStateOf("Home") }
     var category by remember { mutableStateOf("All") }
     var query by remember { mutableStateOf("") }
+    var menuDialog by remember { mutableStateOf<String?>(null) }
     val voiceSearchLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -117,21 +118,20 @@ fun JJTVApp() {
         try { voiceSearchLauncher.launch(intent) } catch (_: Exception) { menuDialog = "Voice search unavailable" }
     }
     var activeChannel by remember { mutableStateOf<Channel?>(null) }
-    var menuDialog by remember { mutableStateOf<String?>(null) }
     var showChannelManager by remember { mutableStateOf(false) }
     var showAppSettings by remember { mutableStateOf(false) }
     var showProfiles by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
     var programmes by remember {
-        mutableStateOf(run {
+        mutableStateOf<List<Programme>>(run {
             val raw = preferences.getString("epg_programmes", null)
-            if (raw.isNullOrBlank()) emptyList() else try {
+            if (raw.isNullOrBlank()) emptyList<Programme>() else try {
                 val array = org.json.JSONArray(raw)
                 (0 until array.length()).map { i ->
                     val item = array.getJSONObject(i)
                     Programme(item.getString("channel"), item.getString("title"), item.getString("start"), item.getString("end"))
                 }
-            } catch (_: Exception) { emptyList() }
+            } catch (_: Exception) { emptyList<Programme>() }
         })
     }
     var showAnalytics by remember { mutableStateOf(false) }
