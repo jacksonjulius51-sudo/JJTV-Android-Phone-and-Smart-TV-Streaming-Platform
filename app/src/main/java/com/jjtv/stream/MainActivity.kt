@@ -84,6 +84,12 @@ fun JJTVApp() {
     var menuDialog by remember { mutableStateOf<String?>(null) }
     var showChannelManager by remember { mutableStateOf(false) }
     var showAppSettings by remember { mutableStateOf(false) }
+    var showProfiles by remember { mutableStateOf(false) }
+    var showGuide by remember { mutableStateOf(false) }
+    var showAnalytics by remember { mutableStateOf(false) }
+    var profiles by remember { mutableStateOf(preferences.getStringSet("profiles", setOf("Main"))?.toSet() ?: setOf("Main")) }
+    var selectedProfile by remember { mutableStateOf(preferences.getString("active_profile", "Main") ?: "Main") }
+    var playCount by remember { mutableIntStateOf(preferences.getInt("play_count", 0)) }
     var channels by remember {
         mutableStateOf(run {
             val stored = preferences.getString("channels_v1", null)
@@ -100,9 +106,12 @@ fun JJTVApp() {
     }
     var autoplay by remember { mutableStateOf(preferences.getBoolean("autoplay", false)) }
     var showPlaybackHints by remember { mutableStateOf(preferences.getBoolean("playback_hints", true)) }
-    BackHandler(enabled = showChannelManager || showAppSettings) {
+    BackHandler(enabled = showChannelManager || showAppSettings || showProfiles || showGuide || showAnalytics) {
         showChannelManager = false
         showAppSettings = false
+        showProfiles = false
+        showGuide = false
+        showAnalytics = false
     }
     BackHandler(enabled = activeChannel != null) { activeChannel = null }
     var favourites by remember {
@@ -131,6 +140,11 @@ fun JJTVApp() {
         }
         preferences.edit().putString("channels_v1", array.toString()).apply()
     }
+    LaunchedEffect(profiles, selectedProfile, playCount) {
+        preferences.edit().putStringSet("profiles", profiles)
+            .putString("active_profile", selectedProfile)
+            .putInt("play_count", playCount).apply()
+    }
     LaunchedEffect(autoplay, showPlaybackHints) {
         preferences.edit().putBoolean("autoplay", autoplay)
             .putBoolean("playback_hints", showPlaybackHints).apply()
@@ -146,6 +160,7 @@ fun JJTVApp() {
 
     fun openChannel(channel: Channel) {
         recentNames = (listOf(channel.name) + recentNames.filterNot { it == channel.name }).take(10)
+        playCount += 1
         selected = "Live TV"
         activeChannel = channel
     }
@@ -164,6 +179,9 @@ fun JJTVApp() {
                     "All channels" -> { selected = "Live TV"; category = "All"; query = "" }
                     "Channel settings" -> showChannelManager = true
                     "App settings" -> showAppSettings = true
+                    "Profiles" -> showProfiles = true
+                    "Programme guide" -> showGuide = true
+                    "Admin analytics" -> showAnalytics = true
                     "News", "Sports", "Entertainment", "Movies" -> { selected = "Live TV"; category = action; query = "" }
                     "Favourites" -> { selected = "Favourites"; category = "All"; query = "" }
                     else -> menuDialog = action
@@ -188,6 +206,13 @@ fun JJTVApp() {
                 ) {
                     if (selected == "Home") {
                         item { HeroBanner(wide = wide, onWatch = { selected = "Live TV" }) }
+                        item { SectionHeading("PICKED FOR $selectedProfile", "Smart picks") }
+                        val suggested = (recentChannels.firstOrNull()?.category?.let { preferred ->
+                            channels.filter { it.category == preferred && it.name != recentChannels.firstOrNull()?.name }
+                        } ?: emptyList()).ifEmpty { channels.filterNot { favourites.contains(it.name) } }.take(5)
+                        if (suggested.isNotEmpty()) {
+                            item { ContinueWatching(suggested, wide, onOpen = { openChannel(it) }) }
+                        }
                         if (recentChannels.isNotEmpty()) {
                             item { SectionHeading("YOUR VIEWING HISTORY", "Continue watching") }
                             item { ContinueWatching(recentChannels, wide, onOpen = { openChannel(it) }) }
@@ -260,6 +285,26 @@ fun JJTVApp() {
                 }
             )
         }
+        if (showProfiles) {
+            ProfileManagerDialog(profiles, selectedProfile,
+                onSelect = { selectedProfile = it },
+                onUpdate = { profiles = it },
+                onDismiss = { showProfiles = false })
+        }
+        if (showGuide) {
+            AlertDialog(onDismissRequest = { showGuide = false }, containerColor = Panel,
+                titleContentColor = Gold, textContentColor = White,
+                title = { Text("PROGRAMME GUIDE") },
+                text = { Text("The guide screen is ready for programme listings. A verified EPG provider or channel schedule feed must be connected before live programme times can be shown.", color = Muted) },
+                confirmButton = { TextButton(onClick = { showGuide = false }) { Text("CLOSE", color = Gold) } })
+        }
+        if (showAnalytics) {
+            AlertDialog(onDismissRequest = { showAnalytics = false }, containerColor = Panel,
+                titleContentColor = Gold, textContentColor = White,
+                title = { Text("DEVICE ANALYTICS") },
+                text = { Text("Channel opens on this device: $playCount\\nSaved channels: ${channels.size}\\nProfiles: ${profiles.size}\\nFavourites: ${favourites.size}", color = White) },
+                confirmButton = { TextButton(onClick = { showAnalytics = false }) { Text("DONE", color = Gold) } })
+        }
         if (showAppSettings) {
             AppSettingsDialog(
                 autoplay = autoplay,
@@ -322,7 +367,7 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit) {
                     Text("JJTV MENU", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Black,
                         letterSpacing = 1.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
                     listOf("All channels", "News", "Sports", "Entertainment", "Movies", "Favourites",
-                        "Channel settings", "App settings", "Admin access", "Help & about").forEach { item ->
+                        "Channel settings", "App settings", "Profiles", "Programme guide", "Admin analytics", "Admin access", "Help & about").forEach { item ->
                         DropdownMenuItem(
                             text = { Text(item, color = White, fontSize = 14.sp) },
                             onClick = { menuExpanded = false; onMenuAction(item) }
@@ -719,6 +764,53 @@ private fun AppSettingsDialog(
                     Switch(checked = hints, onCheckedChange = onHints)
                 }
                 Text("These preferences are stored on this device. Secure online admin accounts and cloud sync require a backend.", color = Muted, fontSize = 10.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("DONE", color = Gold) } }
+    )
+}
+
+
+@Composable
+private fun ProfileManagerDialog(
+    profiles: Set<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    onUpdate: (Set<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newName by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = Gold,
+        textContentColor = White,
+        title = { Text("VIEWING PROFILES") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                profiles.sorted().forEach { profile ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = selected == profile, onClick = { onSelect(profile) })
+                        Text(profile, color = White, modifier = Modifier.weight(1f).clickable { onSelect(profile) })
+                        if (profiles.size > 1) TextButton(onClick = {
+                            onUpdate(profiles - profile)
+                            if (selected == profile) onSelect((profiles - profile).first())
+                        }) { Text("REMOVE", color = Color(0xFFFF7777)) }
+                    }
+                }
+                OutlinedTextField(value = newName, onValueChange = { newName = it; error = "" },
+                    label = { Text("Add profile name") }, singleLine = true)
+                if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), fontSize = 11.sp)
+                Button(onClick = {
+                    val clean = newName.trim()
+                    if (clean.isBlank()) error = "Enter a profile name."
+                    else if (profiles.any { it.equals(clean, true) }) error = "That profile already exists."
+                    else { onUpdate(profiles + clean); onSelect(clean); newName = "" }
+                }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
+                    Text("ADD PROFILE")
+                }
+                Text("Profiles are stored locally on this device. Separate cloud accounts and per-profile synced history require secure backend services.", color = Muted, fontSize = 10.sp)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("DONE", color = Gold) } }
