@@ -89,6 +89,7 @@ fun JJTVApp() {
 
     fun openChannel(channel: Channel) {
         recentNames = (listOf(channel.name) + recentNames.filterNot { it == channel.name }).take(10)
+        selected = "Live TV"
         activeChannel = channel
     }
 
@@ -102,11 +103,14 @@ fun JJTVApp() {
             ).statusBarsPadding()
         ) {
             Header(wide)
+            NavigationBar(selected = selected, onSelect = { selected = it; query = ""; category = "All" }, wide = wide)
+            // Search stays pinned while the channel catalogue scrolls underneath.
+            SearchBox(query = query, onQuery = { query = it })
+            // Keep the live player docked above the scrolling channel list.
             if (activeChannel != null) {
-                PlayerPlaceholder(channel = activeChannel!!, onBack = { activeChannel = null })
-            } else {
-                NavigationBar(selected = selected, onSelect = { selected = it; query = ""; category = "All" }, wide = wide)
-                LazyColumn(
+                PlayerPlaceholder(channel = activeChannel!!, wide = wide, onBack = { activeChannel = null })
+            }
+            LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(
                         start = if (wide) 34.dp else 20.dp,
@@ -118,7 +122,6 @@ fun JJTVApp() {
                 ) {
                     if (selected == "Home") {
                         item { HeroBanner(wide = wide, onWatch = { selected = "Live TV" }) }
-                        item { SearchBox(query = query, onQuery = { query = it }) }
                         if (recentChannels.isNotEmpty()) {
                             item { SectionHeading("YOUR VIEWING HISTORY", "Continue watching") }
                             item { ContinueWatching(recentChannels, wide, onOpen = { openChannel(it) }) }
@@ -178,7 +181,6 @@ fun JJTVApp() {
                         )
                     }
                 }
-            }
         }
     }
 }
@@ -364,7 +366,7 @@ private fun ChannelCard(
 }
 
 @Composable
-private fun PlayerPlaceholder(channel: Channel, onBack: () -> Unit) {
+private fun PlayerPlaceholder(channel: Channel, wide: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val streamUrl = channel.streamUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
     val player = remember(streamUrl) {
@@ -381,10 +383,22 @@ private fun PlayerPlaceholder(channel: Channel, onBack: () -> Unit) {
     }
 
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        Modifier.fillMaxWidth().padding(horizontal = if (wide) 34.dp else 20.dp)
+            .padding(top = 8.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("‹  BACK TO JJTV", color = Gold, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onBack() }.focusable().padding(vertical = 8.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("NOW PLAYING", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp)
+                Text(channel.name, color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            Text("CLOSE  ✕", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { onBack() }.focusable().padding(8.dp))
+        }
         if (player != null) {
             AndroidView(
                 factory = { viewContext ->
@@ -398,26 +412,22 @@ private fun PlayerPlaceholder(channel: Channel, onBack: () -> Unit) {
                     }
                 },
                 update = { it.player = player },
-                modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp))
+                modifier = Modifier.fillMaxWidth().height(if (wide) 250.dp else 190.dp)
+                    .clip(RoundedCornerShape(18.dp))
             )
         } else {
             Box(
-                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp)).background(Color.Black),
+                Modifier.fillMaxWidth().height(if (wide) 250.dp else 190.dp)
+                    .clip(RoundedCornerShape(18.dp)).background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("▶", color = Gold, fontSize = 46.sp)
-                    Text("STREAM NOT CONFIGURED", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp)
-                    Text("Add an authorised HTTP(S) stream URL to enable playback.", color = Muted, fontSize = 12.sp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("▶", color = Gold, fontSize = 34.sp)
+                    Text("STREAM NOT CONFIGURED", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
+                    Text("Add an authorised HTTP(S) stream URL to enable playback.", color = Muted, fontSize = 11.sp)
                 }
             }
         }
-        Text(channel.name, color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text(
-            if (player != null) "Media3 player loaded. Press play to start the configured stream."
-            else "This catalogue entry has no stream URL yet. The player is ready to use when a permitted source is configured.",
-            color = Muted, fontSize = 13.sp, lineHeight = 19.sp
-        )
     }
 }
 
