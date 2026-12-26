@@ -62,6 +62,7 @@ fun JJTVApp() {
     var category by remember { mutableStateOf("All") }
     var query by remember { mutableStateOf("") }
     var activeChannel by remember { mutableStateOf<Channel?>(null) }
+    var menuDialog by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = activeChannel != null) { activeChannel = null }
     var favourites by remember {
         mutableStateOf(preferences.getStringSet("favourites", emptySet())?.toSet() ?: emptySet())
@@ -102,7 +103,14 @@ fun JJTVApp() {
                 Brush.verticalGradient(listOf(NavyTop, Navy, Color(0xFF030812)))
             ).statusBarsPadding()
         ) {
-            Header(wide)
+            Header(wide, onMenuAction = { action ->
+                when (action) {
+                    "All channels" -> { selected = "Live TV"; category = "All"; query = "" }
+                    "News", "Sports", "Entertainment", "Movies" -> { selected = "Live TV"; category = action; query = "" }
+                    "Favourites" -> { selected = "Favourites"; category = "All"; query = "" }
+                    else -> menuDialog = action
+                }
+            })
             NavigationBar(selected = selected, onSelect = { selected = it; query = ""; category = "All" }, wide = wide)
             // Search stays pinned while the channel catalogue scrolls underneath.
             SearchBox(query = query, onQuery = { query = it })
@@ -181,19 +189,71 @@ fun JJTVApp() {
                     }
                 }
         }
+        if (menuDialog != null) {
+            AlertDialog(
+                onDismissRequest = { menuDialog = null },
+                containerColor = Panel,
+                titleContentColor = Gold,
+                textContentColor = White,
+                title = { Text(menuDialog ?: "JJTV") },
+                text = {
+                    Text(when (menuDialog) {
+                        "Channel settings" -> "Channel management is being prepared. The current catalogue contains demo entries only. Authorised stream-source management is not yet connected."
+                        "App settings" -> "App preferences such as playback, language, appearance and parental controls will be added here. Existing playback, favourites and viewing history remain available."
+                        "Admin access" -> "Admin sign-in is not configured yet. No administrator account or remote channel-management service is currently connected."
+                        else -> "JJTV support and app information."
+                    })
+                },
+                confirmButton = {
+                    TextButton(onClick = { menuDialog = null }) {
+                        Text("GOT IT", color = Gold, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
     }
 }
 
 @Composable
-private fun Header(wide: Boolean) {
+private fun Header(wide: Boolean, onMenuAction: (String) -> Unit) {
+    var menuExpanded by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = if (wide) 34.dp else 22.dp, vertical = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("JJTV", color = Gold, fontSize = if (wide) 38.sp else 32.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
-            Text("YOUR WORLD. ONE SCREEN.", color = Muted, fontSize = 9.sp, letterSpacing = 2.2.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box {
+                Surface(
+                    color = PanelLight,
+                    shape = RoundedCornerShape(13.dp),
+                    modifier = Modifier.size(if (wide) 48.dp else 42.dp)
+                        .clickable { menuExpanded = true }.focusable()
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("⋮", color = Gold, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    modifier = Modifier.background(Panel)
+                ) {
+                    Text("JJTV MENU", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Black,
+                        letterSpacing = 1.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                    listOf("All channels", "News", "Sports", "Entertainment", "Movies", "Favourites",
+                        "Channel settings", "App settings", "Admin access", "Help & about").forEach { item ->
+                        DropdownMenuItem(
+                            text = { Text(item, color = White, fontSize = 14.sp) },
+                            onClick = { menuExpanded = false; onMenuAction(item) }
+                        )
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("JJTV", color = Gold, fontSize = if (wide) 38.sp else 32.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
+                Text("YOUR WORLD. ONE SCREEN.", color = Muted, fontSize = 9.sp, letterSpacing = 2.2.sp)
+            }
         }
         Surface(color = Gold.copy(alpha = .14f), shape = RoundedCornerShape(50)) {
             Text("✦  PREMIUM BETA", color = Gold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
