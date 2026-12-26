@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 
@@ -87,6 +88,15 @@ fun JJTVApp() {
     var showProfiles by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
     var showAnalytics by remember { mutableStateOf(false) }
+    var showParentalSettings by remember { mutableStateOf(false) }
+    var showPinPrompt by remember { mutableStateOf(false) }
+    var pendingChannel by remember { mutableStateOf<Channel?>(null) }
+    var parentalEnabled by remember { mutableStateOf(preferences.getBoolean("parental_enabled", false)) }
+    var parentalPinHash by remember { mutableStateOf(preferences.getString("parental_pin_hash", "") ?: "") }
+    var restrictedCategories by remember { mutableStateOf(preferences.getStringSet("restricted_categories", setOf("Kids"))?.toSet() ?: setOf("Kids")) }
+    var playbackQuality by remember { mutableStateOf(preferences.getString("playback_quality", "Auto") ?: "Auto") }
+    var pinEntry by remember { mutableStateOf("") }
+    var pinError by remember { mutableStateOf("") }
     var profiles by remember { mutableStateOf(preferences.getStringSet("profiles", setOf("Main"))?.toSet() ?: setOf("Main")) }
     var selectedProfile by remember { mutableStateOf(preferences.getString("active_profile", "Main") ?: "Main") }
     var playCount by remember { mutableIntStateOf(preferences.getInt("play_count", 0)) }
@@ -106,12 +116,16 @@ fun JJTVApp() {
     }
     var autoplay by remember { mutableStateOf(preferences.getBoolean("autoplay", false)) }
     var showPlaybackHints by remember { mutableStateOf(preferences.getBoolean("playback_hints", true)) }
-    BackHandler(enabled = showChannelManager || showAppSettings || showProfiles || showGuide || showAnalytics) {
+    BackHandler(enabled = showChannelManager || showAppSettings || showProfiles || showGuide || showAnalytics || showParentalSettings || showPinPrompt) {
         showChannelManager = false
         showAppSettings = false
         showProfiles = false
         showGuide = false
         showAnalytics = false
+        showParentalSettings = false
+        showPinPrompt = false
+        pinEntry = ""
+        pinError = ""
     }
     BackHandler(enabled = activeChannel != null) { activeChannel = null }
     var favourites by remember {
@@ -139,6 +153,12 @@ fun JJTVApp() {
             })
         }
         preferences.edit().putString("channels_v1", array.toString()).apply()
+    }
+    LaunchedEffect(parentalEnabled, parentalPinHash, restrictedCategories, playbackQuality) {
+        preferences.edit().putBoolean("parental_enabled", parentalEnabled)
+            .putString("parental_pin_hash", parentalPinHash)
+            .putStringSet("restricted_categories", restrictedCategories)
+            .putString("playback_quality", playbackQuality).apply()
     }
     LaunchedEffect(profiles, selectedProfile, playCount) {
         preferences.edit().putStringSet("profiles", profiles)
@@ -182,6 +202,7 @@ fun JJTVApp() {
                     "Profiles" -> showProfiles = true
                     "Programme guide" -> showGuide = true
                     "Admin analytics" -> showAnalytics = true
+                    "Parental controls" -> showParentalSettings = true
                     "News", "Sports", "Entertainment", "Movies" -> { selected = "Live TV"; category = action; query = "" }
                     "Favourites" -> { selected = "Favourites"; category = "All"; query = "" }
                     else -> menuDialog = action
@@ -192,7 +213,7 @@ fun JJTVApp() {
             SearchBox(query = query, onQuery = { query = it }, onVoice = { startVoiceSearch() })
             // Keep the live player docked above the scrolling channel list.
             if (activeChannel != null) {
-                PlayerPlaceholder(channel = activeChannel!!, wide = wide, autoplay = autoplay, showHints = showPlaybackHints, onBack = { activeChannel = null })
+                PlayerPlaceholder(channel = activeChannel!!, wide = wide, autoplay = autoplay, showHints = showPlaybackHints, quality = playbackQuality, onBack = { activeChannel = null })
             }
             LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -254,7 +275,14 @@ fun JJTVApp() {
                                     favourites = if (favourites.contains(channel.name))
                                         favourites - channel.name else favourites + channel.name
                                 },
-                                onPlay = { openChannel(channel) }
+                                onPlay = {
+                                    if (parentalEnabled && channel.category in restrictedCategories && parentalPinHash.isNotBlank()) {
+                                        pendingChannel = channel
+                                        pinEntry = ""
+                                        pinError = ""
+                                        showPinPrompt = true
+                                    } else openChannel(channel)
+                                }
                             )
                         }
                     }
@@ -285,6 +313,34 @@ fun JJTVApp() {
                 }
             )
         }
+        if (showParentalSettings) {
+            ParentalControlsDialog(
+                enabled = parentalEnabled,
+                pinConfigured = parentalPinHash.isNotBlank(),
+                restricted = restrictedCategories,
+                onEnabled = { parentalEnabled = it },
+                onRestricted = { restrictedCategories = it },
+                onSetPin = { parentalPinHash = sha256Pin(it) },
+                onDismiss = { showParentalSettings = false }
+            )
+        }
+        if (showPinPrompt) {
+            PinVerificationDialog(
+                value = pinEntry,
+                error = pinError,
+                onValue = { pinEntry = it; pinError = "" },
+                onDismiss = { showPinPrompt = false; pendingChannel = null },
+                onVerify = {
+                    if (sha256Pin(pinEntry) == parentalPinHash && pinEntry.isNotBlank()) {
+                        val channel = pendingChannel
+                        showPinPrompt = false
+                        pendingChannel = null
+                        pinEntry = ""
+                        if (channel != null) openChannel(channel)
+                    } else pinError = "Incorrect PIN. Try again."
+                }
+            )
+        }
         if (showProfiles) {
             ProfileManagerDialog(profiles, selectedProfile,
                 onSelect = { selectedProfile = it },
@@ -311,6 +367,8 @@ fun JJTVApp() {
                 hints = showPlaybackHints,
                 onAutoplay = { autoplay = it },
                 onHints = { showPlaybackHints = it },
+                quality = playbackQuality,
+                onQuality = { playbackQuality = it },
                 onDismiss = { showAppSettings = false }
             )
         }
@@ -367,7 +425,7 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit) {
                     Text("JJTV MENU", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Black,
                         letterSpacing = 1.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
                     listOf("All channels", "News", "Sports", "Entertainment", "Movies", "Favourites",
-                        "Channel settings", "App settings", "Profiles", "Programme guide", "Admin analytics", "Admin access", "Help & about").forEach { item ->
+                        "Channel settings", "App settings", "Profiles", "Programme guide", "Admin analytics", "Parental controls", "Admin access", "Help & about").forEach { item ->
                         DropdownMenuItem(
                             text = { Text(item, color = White, fontSize = 14.sp) },
                             onClick = { menuExpanded = false; onMenuAction(item) }
@@ -551,13 +609,23 @@ private fun ChannelCard(
 }
 
 @Composable
-private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, onBack: () -> Unit) {
+private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val streamUrl = channel.streamUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
     val player = remember(streamUrl) {
         streamUrl?.let { url ->
             ExoPlayer.Builder(context).build().apply {
                 setMediaItem(MediaItem.fromUri(url))
+                trackSelectionParameters = when (quality) {
+                    "Data saver" -> TrackSelectionParameters.Builder(context)
+                        .setMaxVideoSize(854, 480)
+                        .setMaxVideoBitrate(1_000_000)
+                        .build()
+                    "High quality" -> TrackSelectionParameters.Builder(context)
+                        .setMaxVideoSize(1920, 1080)
+                        .build()
+                    else -> TrackSelectionParameters.Builder(context).build()
+                }
                 prepare()
                 playWhenReady = autoplay
             }
@@ -739,6 +807,8 @@ private fun AppSettingsDialog(
     hints: Boolean,
     onAutoplay: (Boolean) -> Unit,
     onHints: (Boolean) -> Unit,
+    quality: String,
+    onQuality: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -763,7 +833,14 @@ private fun AppSettingsDialog(
                     }
                     Switch(checked = hints, onCheckedChange = onHints)
                 }
-                Text("These preferences are stored on this device. Secure online admin accounts and cloud sync require a backend.", color = Muted, fontSize = 10.sp)
+                Text("Streaming quality", color = Gold, fontWeight = FontWeight.Bold)
+                listOf("Auto", "Data saver", "High quality").forEach { option ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = quality == option, onClick = { onQuality(option) })
+                        Text(option, color = White, modifier = Modifier.clickable { onQuality(option) })
+                    }
+                }
+                Text("Auto uses the stream's available adaptive variants where supported. Preferences are stored on this device; cloud sync requires a backend.", color = Muted, fontSize = 10.sp)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("DONE", color = Gold) } }
@@ -814,5 +891,103 @@ private fun ProfileManagerDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("DONE", color = Gold) } }
+    )
+}
+
+
+private fun sha256Pin(pin: String): String {
+    val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(pin.toByteArray(Charsets.UTF_8))
+    return bytes.joinToString("") { "%02x".format(it) }
+}
+
+@Composable
+private fun ParentalControlsDialog(
+    enabled: Boolean,
+    pinConfigured: Boolean,
+    restricted: Set<String>,
+    onEnabled: (Boolean) -> Unit,
+    onRestricted: (Set<String>) -> Unit,
+    onSetPin: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var pin by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    val options = listOf("Kids", "Movies", "Entertainment", "Other")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = Gold,
+        textContentColor = White,
+        title = { Text("PARENTAL CONTROLS") },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Enable PIN protection", color = White, fontWeight = FontWeight.Bold)
+                        Text("Require the PIN before opening selected categories.", color = Muted, fontSize = 11.sp)
+                    }
+                    Switch(checked = enabled, onCheckedChange = onEnabled)
+                }
+                Text("Protected categories", color = Gold, fontWeight = FontWeight.Bold)
+                options.forEach { item ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = item in restricted, onCheckedChange = { checked ->
+                            onRestricted(if (checked) restricted + item else restricted - item)
+                        })
+                        Text(item, color = White)
+                    }
+                }
+                HorizontalDivider(color = Muted.copy(alpha = .25f))
+                Text(if (pinConfigured) "Change parental PIN" else "Create parental PIN", color = Gold, fontWeight = FontWeight.Bold)
+                OutlinedTextField(value = pin, onValueChange = { pin = it.filter(Char::isDigit).take(8); error = "" },
+                    label = { Text("New PIN (4–8 digits)") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                OutlinedTextField(value = confirm, onValueChange = { confirm = it.filter(Char::isDigit).take(8); error = "" },
+                    label = { Text("Confirm PIN") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), fontSize = 11.sp)
+                Button(onClick = {
+                    when {
+                        pin.length !in 4..8 -> error = "PIN must contain 4 to 8 digits."
+                        pin != confirm -> error = "PIN entries do not match."
+                        else -> { onSetPin(pin); pin = ""; confirm = ""; error = "PIN saved." }
+                    }
+                }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
+                    Text("SAVE PIN")
+                }
+                Text("PIN hash is stored locally on this device. This is a device-level control, not a substitute for a secure family account system.", color = Muted, fontSize = 10.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("DONE", color = Gold) } }
+    )
+}
+
+@Composable
+private fun PinVerificationDialog(
+    value: String,
+    error: String,
+    onValue: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onVerify: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = Gold,
+        textContentColor = White,
+        title = { Text("PARENTAL PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Enter the PIN to open this category.", color = Muted)
+                OutlinedTextField(value = value, onValueChange = { onValue(it.filter(Char::isDigit).take(8)) },
+                    label = { Text("PIN") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                if (error.isNotBlank()) Text(error, color = Color(0xFFFF7777), fontSize = 11.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = onVerify) { Text("UNLOCK", color = Gold) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("CANCEL", color = Muted) } }
     )
 }
