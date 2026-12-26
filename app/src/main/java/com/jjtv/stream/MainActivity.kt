@@ -101,6 +101,44 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
     }
 }
 
+private fun channelKey(value: String): String = value.lowercase().replace(Regex("[^a-z0-9]+"), "")
+
+private suspend fun fetchChannelLogos(): Map<String, String> = withContext(Dispatchers.IO) {
+    val connection = (URL("https://iptv-org.github.io/api/channels.json").openConnection() as HttpURLConnection).apply {
+        connectTimeout = 10000
+        readTimeout = 20000
+        setRequestProperty("User-Agent", "JJTV-Android/1.1")
+        setRequestProperty("Accept", "application/json")
+    }
+    try {
+        if (connection.responseCode !in 200..299) return@withContext emptyMap()
+        val array = org.json.JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+        val logos = mutableMapOf<String, String>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val logo = item.optString("logo").takeIf { isPlayableHttpUrl(it) } ?: continue
+            val names = mutableListOf(item.optString("name"))
+            val aliases = item.optJSONArray("alt_names")
+            if (aliases != null) for (j in 0 until aliases.length()) names += aliases.optString(j)
+            names.filter { it.isNotBlank() }.forEach { name ->
+                val key = channelKey(name)
+                if (key.isNotBlank() && !logos.containsKey(key)) logos[key] = logo
+            }
+        }
+        logos
+    } catch (_: Exception) {
+        emptyMap()
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun addMissingChannelLogos(channels: List<Channel>, logos: Map<String, String>): List<Channel> =
+    channels.map { channel ->
+        if (isPlayableHttpUrl(channel.logoUrl)) channel
+        else channel.copy(logoUrl = logos[channelKey(channel.name)])
+    }
+
 private val thirdPartyPlaylists = listOf(
     "https://iptv-org.github.io/iptv/countries/tz.m3u",
     "https://iptv-org.github.io/iptv/regions/afr.m3u",
@@ -189,7 +227,8 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
             } finally { connection.disconnect() }
         } catch (_: Exception) { /* Continue with the next public playlist. */ }
     }
-    all.values.toList()
+    val logos = fetchChannelLogos()
+    addMissingChannelLogos(all.values.toList(), logos)
 }
 
 class MainActivity : ComponentActivity() {
@@ -296,8 +335,9 @@ fun JJTVApp() {
     LaunchedEffect(Unit) {
         val cloudChannels = try { fetchCloudChannels() } catch (_: Exception) { emptyList() }
         if (cloudChannels.isNotEmpty()) {
-            channels = cloudChannels
-            cloudStatus = "JJTV cloud catalogue • ${cloudChannels.size} channels loaded."
+            val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
+            channels = addMissingChannelLogos(cloudChannels, logos)
+            cloudStatus = "JJTV cloud catalogue • ${cloudChannels.size} channels loaded; broadcaster logos matched where available."
         } else {
             cloudStatus = "Loading public third-party channel playlists…"
             val imported = try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
@@ -813,22 +853,34 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     val context = LocalContext.current
     val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
     var compact by remember { mutableStateOf(false) }
-    val player = remember(streamUrl) {
+    var playbackError by remember(streamUrl) { mutableStateOf<String?>(null) }
+    val player = remember(streamUrl, quality) {
         streamUrl?.let { url ->
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(url))
-                trackSelectionParameters = when (quality) {
-                    "Data saver" -> TrackSelectionParameters.Builder(context)
-                        .setMaxVideoSize(854, 480)
-                        .setMaxVideoBitrate(1_000_000)
-                        .build()
-                    "High quality" -> TrackSelectionParameters.Builder(context)
-                        .setMaxVideoSize(1920, 1080)
-                        .build()
-                    else -> TrackSelectionParameters.Builder(context).build()
-                }
-                prepare()
-                playWhenReady = autoplay
+            try {
+                ExoPlayer.Builder(context.applicationContext)
+                    .setHandleAudioBecomingNoisy(true)
+                    .build().apply {
+                        val parameters = trackSelectionParameters.buildUpon()
+                        when (quality) {
+                            "Data saver" -> parameters.setMaxVideoSize(854, 480).setMaxVideoBitrate(1_000_000)
+                            "High quality" -> parameters.setMaxVideoSize(1920, 1080)
+                        }
+                        trackSelectionParameters = parameters.build()
+                        addListener(object : androidx.media3.common.Player.Listener {
+                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                playbackError = error.errorCodeName
+                            }
+                            override fun onPlaybackStateChanged(state: Int) {
+                                if (state == androidx.media3.common.Player.STATE_READY) playbackError = null
+                            }
+                        })
+                        setMediaItem(MediaItem.fromUri(url))
+                        prepare()
+                        playWhenReady = true
+                    }
+            } catch (error: Exception) {
+                playbackError = error.message ?: "Unable to initialise the video player."
+                null
             }
         }
     }
@@ -863,13 +915,10 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                     PlayerView(viewContext).apply {
                         this.player = player
                         useController = true
-                        layoutParams = android.view.ViewGroup.LayoutParams(
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                        )
+                        controllerAutoShow = true
                     }
                 },
-                update = { it.player = player },
+                update = { view -> if (view.player !== player) view.player = player },
                 modifier = Modifier.fillMaxWidth().height(if (compact) 64.dp else if (wide) 250.dp else 190.dp)
                     .clip(RoundedCornerShape(18.dp))
             )
@@ -881,10 +930,15 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("▶", color = Gold, fontSize = 34.sp)
-                    Text("STREAM NOT CONFIGURED", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
-                    if (showHints) Text("Add an authorised HTTP(S) stream URL to enable playback.", color = Muted, fontSize = 11.sp)
+                    Text(if (streamUrl == null) "STREAM NOT CONFIGURED" else "PLAYER UNAVAILABLE",
+                        color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
+                    if (showHints) Text(playbackError ?: "This channel needs a valid stream URL.", color = Muted, fontSize = 11.sp)
                 }
             }
+        }
+        if (playbackError != null && showHints) {
+            Text("Playback issue: $playbackError. This stream may be offline or unsupported; try another channel.",
+                color = Color(0xFFFFB4A9), fontSize = 11.sp)
         }
     }
 }
