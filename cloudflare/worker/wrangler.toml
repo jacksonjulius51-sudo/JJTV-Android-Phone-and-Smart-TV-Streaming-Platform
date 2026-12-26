@@ -1,0 +1,13 @@
+name = "jjtv-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-27"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "jjtv-production"
+database_id = "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+# Set ALLOWED_ORIGIN to the exact admin/app web origin when known.
+ALLOWED_ORIGIN = "*"
