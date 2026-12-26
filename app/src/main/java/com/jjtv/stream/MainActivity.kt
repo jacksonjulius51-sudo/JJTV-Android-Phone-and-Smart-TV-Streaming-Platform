@@ -103,8 +103,25 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
 
 private val thirdPartyPlaylists = listOf(
     "https://iptv-org.github.io/iptv/countries/tz.m3u",
-    "https://iptv-org.github.io/iptv/regions/afr.m3u"
+    "https://iptv-org.github.io/iptv/regions/afr.m3u",
+    "https://iptv-org.github.io/iptv/categories/news.m3u",
+    "https://iptv-org.github.io/iptv/categories/movies.m3u",
+    "https://iptv-org.github.io/iptv/categories/sports.m3u",
+    "https://iptv-org.github.io/iptv/categories/music.m3u"
 )
+
+private fun normaliseChannelCategory(value: String): String {
+    val label = value.trim().lowercase()
+    return when {
+        "football" in label || "soccer" in label -> "Football"
+        "sport" in label -> "Sports"
+        "news" in label -> "News"
+        "movie" in label || "film" in label -> "Movies"
+        "music" in label -> "Music"
+        "entertainment" in label || "series" in label -> "Entertainment"
+        else -> value.trim().ifBlank { "General" }
+    }
+}
 
 private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
     val result = mutableListOf<Channel>()
@@ -123,7 +140,7 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                 val attrs = attribute.findAll(info.substringBeforeLast(',', "")).associate {
                     it.groupValues[1].lowercase() to it.groupValues[2]
                 }
-                category = attrs["group-title"]?.takeIf { it.isNotBlank() } ?: "General"
+                category = normaliseChannelCategory(attrs["group-title"].orEmpty())
                 logo = attrs["tvg-logo"]?.takeIf { isPlayableHttpUrl(it) }
                 country = attrs["tvg-country"]?.takeIf { it.isNotBlank() }
                 quality = Regex("(?i)\\b(4k|2160p|1080p|720p|480p|hd|sd)\\b")
@@ -234,7 +251,7 @@ fun JJTVApp() {
     var selectedProfile by remember { mutableStateOf(preferences.getString("active_profile", "Main") ?: "Main") }
     var playCount by remember { mutableIntStateOf(preferences.getInt("play_count", 0)) }
     var channels by remember {
-        mutableStateOf(run {
+        mutableStateOf<List<Channel>>(run {
             val stored = preferences.getString("channels_v1", null)
             if (stored.isNullOrBlank()) emptyList() else try {
                 val array = org.json.JSONArray(stored)
@@ -271,7 +288,7 @@ fun JJTVApp() {
         mutableStateOf(preferences.getStringSet("favourites", emptySet())?.toSet() ?: emptySet())
     }
     var recentNames by remember {
-        mutableStateOf(preferences.getString("recent_channels", "").orEmpty().split("|").filter { it.isNotBlank() })
+        mutableStateOf<List<String>>(preferences.getString("recent_channels", "").orEmpty().split("|").filter { it.isNotBlank() })
     }
     val categories = (listOf("All", "News", "Sports", "Football", "Movies", "Music", "Entertainment") + channels.map { it.category }).distinct()
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
