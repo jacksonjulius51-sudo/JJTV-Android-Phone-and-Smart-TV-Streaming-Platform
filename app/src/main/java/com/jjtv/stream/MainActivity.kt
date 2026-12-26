@@ -234,7 +234,7 @@ fun JJTVApp() {
     var selectedProfile by remember { mutableStateOf(preferences.getString("active_profile", "Main") ?: "Main") }
     var playCount by remember { mutableIntStateOf(preferences.getInt("play_count", 0)) }
     var channels by remember {
-        mutableStateOf(run {
+        mutableStateOf<List<Channel>>(run {
             val stored = preferences.getString("channels_v1", null)
             if (stored.isNullOrBlank()) emptyList() else try {
                 val array = org.json.JSONArray(stored)
@@ -271,7 +271,7 @@ fun JJTVApp() {
         mutableStateOf(preferences.getStringSet("favourites", emptySet())?.toSet() ?: emptySet())
     }
     var recentNames by remember {
-        mutableStateOf(preferences.getString("recent_channels", "").orEmpty().split("|").filter { it.isNotBlank() })
+        mutableStateOf<List<String>>(preferences.getString("recent_channels", "").orEmpty().split("|").filter { it.isNotBlank() })
     }
     val categories = (listOf("All", "News", "Sports", "Football", "Movies", "Music", "Entertainment") + channels.map { it.category }).distinct()
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
