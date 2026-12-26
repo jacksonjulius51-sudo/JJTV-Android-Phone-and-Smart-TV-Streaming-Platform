@@ -318,7 +318,7 @@ fun JJTVApp() {
                 enabled = parentalEnabled,
                 pinConfigured = parentalPinHash.isNotBlank(),
                 restricted = restrictedCategories,
-                onEnabled = { parentalEnabled = it },
+                onEnabled = { if (parentalPinHash.isNotBlank()) parentalEnabled = it },
                 onRestricted = { restrictedCategories = it },
                 onSetPin = { parentalPinHash = sha256Pin(it) },
                 onDismiss = { showParentalSettings = false }
@@ -928,7 +928,10 @@ private fun ParentalControlsDialog(
                         Text("Enable PIN protection", color = White, fontWeight = FontWeight.Bold)
                         Text("Require the PIN before opening selected categories.", color = Muted, fontSize = 11.sp)
                     }
-                    Switch(checked = enabled, onCheckedChange = onEnabled)
+                    Switch(checked = enabled, onCheckedChange = { if (pinConfigured) onEnabled(it) })
+                }
+                if (!pinConfigured) {
+                    Text("Create a PIN below before enabling category protection.", color = Gold, fontSize = 11.sp)
                 }
                 Text("Protected categories", color = Gold, fontWeight = FontWeight.Bold)
                 options.forEach { item ->
