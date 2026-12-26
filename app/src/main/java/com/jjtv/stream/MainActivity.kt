@@ -101,14 +101,79 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
     }
 }
 
-private val sampleChannels = listOf(
-    Channel("World News Demo", "News", "Demo catalogue entry • stream not configured"),
-    Channel("Sports Demo", "Sports", "Demo catalogue entry • stream not configured"),
-    Channel("Entertainment Demo", "Entertainment", "Demo catalogue entry • stream not configured"),
-    Channel("Movies Demo", "Movies", "Demo catalogue entry • stream not configured"),
-    Channel("Music Demo", "Music", "Demo catalogue entry • stream not configured"),
-    Channel("Football Demo", "Football", "Demo catalogue entry • stream not configured")
+private val thirdPartyPlaylists = listOf(
+    "https://iptv-org.github.io/iptv/countries/tz.m3u",
+    "https://iptv-org.github.io/iptv/regions/afr.m3u"
 )
+
+private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
+    val result = mutableListOf<Channel>()
+    var name = ""
+    var category = "General"
+    var logo: String? = null
+    var country: String? = null
+    var quality: String? = null
+    val attribute = Regex("""([\\w-]+)="([^"]*)"""")
+    text.lineSequence().forEach { raw ->
+        val line = raw.trim()
+        when {
+            line.startsWith("#EXTINF", ignoreCase = true) -> {
+                val info = line.substringAfter("#EXTINF:", "")
+                name = info.substringAfterLast(',', "").trim()
+                val attrs = attribute.findAll(info.substringBeforeLast(',', "")).associate {
+                    it.groupValues[1].lowercase() to it.groupValues[2]
+                }
+                category = attrs["group-title"]?.takeIf { it.isNotBlank() } ?: "General"
+                logo = attrs["tvg-logo"]?.takeIf { isPlayableHttpUrl(it) }
+                country = attrs["tvg-country"]?.takeIf { it.isNotBlank() }
+                quality = Regex("""(?i)\\b(4k|2160p|1080p|720p|480p|hd|sd)\\b""")
+                    .find(name)?.value?.uppercase()
+            }
+            line.isNotBlank() && !line.startsWith("#") -> {
+                if (name.isNotBlank() && isPlayableHttpUrl(line)) {
+                    result += Channel(
+                        name = name.replace(Regex("""\\s*\\((?:4K|2160P|1080P|720P|480P|HD|SD)\\)\\s*$""", RegexOption.IGNORE_CASE), "").trim(),
+                        category = category,
+                        description = "Public playlist entry • verify availability in player",
+                        streamUrl = line,
+                        logoUrl = logo,
+                        country = country,
+                        sourceName = "iptv-org public playlist",
+                        sourceUrl = playlistUrl,
+                        quality = quality
+                    )
+                }
+                name = ""; category = "General"; logo = null; country = null; quality = null
+            }
+        }
+    }
+    return result
+}
+
+private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispatchers.IO) {
+    val all = linkedMapOf<String, Channel>()
+    thirdPartyPlaylists.forEach { playlist ->
+        try {
+            val connection = (URL(playlist).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12000
+                readTimeout = 25000
+                setRequestProperty("User-Agent", "JJTV-Android/1.0")
+                setRequestProperty("Accept", "audio/x-mpegurl, application/vnd.apple.mpegurl, */*")
+            }
+            try {
+                if (connection.responseCode in 200..299) {
+                    val body = connection.inputStream.bufferedReader().use { it.readText() }
+                    parseM3uChannels(body, playlist).forEach { channel ->
+                        val key = channel.name.lowercase()
+                        if (!all.containsKey(key)) all[key] = channel
+                    }
+                }
+            } finally { connection.disconnect() }
+        } catch (_: Exception) { /* Continue with the next public playlist. */ }
+    }
+    all.values.toList()
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -171,7 +236,7 @@ fun JJTVApp() {
     var channels by remember {
         mutableStateOf(run {
             val stored = preferences.getString("channels_v1", null)
-            if (stored.isNullOrBlank()) sampleChannels else try {
+            if (stored.isNullOrBlank()) emptyList() else try {
                 val array = org.json.JSONArray(stored)
                 (0 until array.length()).map { index ->
                     val item = array.getJSONObject(index)
@@ -184,7 +249,7 @@ fun JJTVApp() {
                         item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
                         item.optString("quality").takeIf { it.isNotBlank() })
                 }
-            } catch (_: Exception) { sampleChannels }
+            } catch (_: Exception) { emptyList() }
         })
     }
     var cloudStatus by remember { mutableStateOf("Connecting to JJTV cloud catalogue…") }
@@ -212,16 +277,20 @@ fun JJTVApp() {
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
 
     LaunchedEffect(Unit) {
-        try {
-            val remoteChannels = fetchCloudChannels()
-            if (remoteChannels.isNotEmpty()) {
-                channels = remoteChannels
-                cloudStatus = "Cloud catalogue connected • ${remoteChannels.size} channel(s) loaded."
+        val cloudChannels = try { fetchCloudChannels() } catch (_: Exception) { emptyList() }
+        if (cloudChannels.isNotEmpty()) {
+            channels = cloudChannels
+            cloudStatus = "JJTV cloud catalogue • ${cloudChannels.size} channels loaded."
+        } else {
+            cloudStatus = "Loading public third-party channel playlists…"
+            val imported = try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
+            if (imported.isNotEmpty()) {
+                channels = imported
+                cloudStatus = "Third-party playlists connected • ${imported.size} channels imported from Tanzania and Africa lists."
             } else {
-                cloudStatus = "Cloud API connected • no channels published yet; showing demo entries."
+                channels = emptyList()
+                cloudStatus = "No playable channel entries returned. Check internet or retry the catalogue."
             }
-        } catch (_: Exception) {
-            cloudStatus = "Cloud catalogue unavailable • showing saved/demo entries. Check connection and retry later."
         }
     }
 
