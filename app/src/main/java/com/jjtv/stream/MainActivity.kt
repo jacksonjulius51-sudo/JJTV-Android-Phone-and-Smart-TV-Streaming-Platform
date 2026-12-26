@@ -3,6 +3,10 @@ package com.jjtv.stream
 import android.os.Bundle
 import android.content.Intent
 import android.speech.RecognizerIntent
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -47,6 +51,36 @@ private val White = Color(0xFFF7F8FC)
 
 data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null)
 data class Programme(val channelName: String, val title: String, val start: String, val end: String)
+
+private const val JJTV_API_BASE_URL = "https://jjtv-api.jacksonjulius51.workers.dev"
+
+private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatchers.IO) {
+    val connection = (URL("$JJTV_API_BASE_URL/api/channels").openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 10000
+        readTimeout = 15000
+        setRequestProperty("Accept", "application/json")
+    }
+    try {
+        val status = connection.responseCode
+        if (status !in 200..299) throw IllegalStateException("Cloud API returned HTTP $status")
+        val body = connection.inputStream.bufferedReader().use { it.readText() }
+        val array = org.json.JSONObject(body).optJSONArray("channels") ?: org.json.JSONArray()
+        (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val name = item.optString("name").trim()
+            val category = item.optString("category").trim()
+            if (name.isBlank() || category.isBlank()) null else Channel(
+                name = name,
+                category = category,
+                description = "Cloud catalogue",
+                streamUrl = item.optString("streamUrl").takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            )
+        }
+    } finally {
+        connection.disconnect()
+    }
+}
 
 private val sampleChannels = listOf(
     Channel("World News Demo", "News", "Demo catalogue entry • stream not configured"),
@@ -127,6 +161,7 @@ fun JJTVApp() {
             } catch (_: Exception) { sampleChannels }
         })
     }
+    var cloudStatus by remember { mutableStateOf("Connecting to JJTV cloud catalogue…") }
     var autoplay by remember { mutableStateOf(preferences.getBoolean("autoplay", false)) }
     var showPlaybackHints by remember { mutableStateOf(preferences.getBoolean("playback_hints", true)) }
     BackHandler(enabled = showChannelManager || showAppSettings || showProfiles || showGuide || showAnalytics || showParentalSettings || showPinPrompt) {
@@ -149,6 +184,20 @@ fun JJTVApp() {
     }
     val categories = (listOf("All", "News", "Sports", "Entertainment", "Movies") + channels.map { it.category }).distinct()
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
+
+    LaunchedEffect(Unit) {
+        try {
+            val remoteChannels = fetchCloudChannels()
+            if (remoteChannels.isNotEmpty()) {
+                channels = remoteChannels
+                cloudStatus = "Cloud catalogue connected • ${remoteChannels.size} channel(s) loaded."
+            } else {
+                cloudStatus = "Cloud API connected • no channels published yet; showing demo entries."
+            }
+        } catch (_: Exception) {
+            cloudStatus = "Cloud catalogue unavailable • showing saved/demo entries. Check connection and retry later."
+        }
+    }
 
     LaunchedEffect(favourites) {
         preferences.edit().putStringSet("favourites", favourites.toSet()).apply()
@@ -311,7 +360,7 @@ fun JJTVApp() {
                     }
                     item {
                         StatusNote(
-                            "Demo catalogue only. Channel playback requires a configured, authorised stream source. Favourites and viewing history are saved on this device."
+                            "$cloudStatus Channel playback requires a configured, authorised stream source. Favourites and viewing history remain saved on this device."
                         )
                     }
                     item {
