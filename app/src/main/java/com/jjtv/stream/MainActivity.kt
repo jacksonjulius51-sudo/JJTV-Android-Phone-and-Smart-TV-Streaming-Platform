@@ -50,6 +50,18 @@ private val Muted = Color(0xFFAAB9CC)
 private val White = Color(0xFFF7F8FC)
 
 data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null)
+
+private fun isPlayableHttpUrl(value: String?): Boolean {
+    if (value.isNullOrBlank()) return false
+    return try {
+        val uri = java.net.URI(value.trim())
+        val host = uri.host?.lowercase().orEmpty()
+        (uri.scheme == "https" || uri.scheme == "http") && host.isNotBlank() &&
+            host != "youtube.com" && !host.endsWith(".youtube.com") &&
+            host != "youtu.be" && !host.endsWith(".youtu.be") &&
+            host != "youtube-nocookie.com" && !host.endsWith(".youtube-nocookie.com")
+    } catch (_: Exception) { false }
+}
 data class Programme(val channelName: String, val title: String, val start: String, val end: String)
 
 private const val JJTV_API_BASE_URL = "https://jjtv-api.jacksonjulius51.workers.dev"
@@ -74,7 +86,7 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
                 name = name,
                 category = category,
                 description = "Cloud catalogue",
-                streamUrl = item.optString("streamUrl").takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                streamUrl = item.optString("streamUrl").takeIf { isPlayableHttpUrl(it) }
             )
         }
     } finally {
@@ -86,7 +98,9 @@ private val sampleChannels = listOf(
     Channel("World News Demo", "News", "Demo catalogue entry • stream not configured"),
     Channel("Sports Demo", "Sports", "Demo catalogue entry • stream not configured"),
     Channel("Entertainment Demo", "Entertainment", "Demo catalogue entry • stream not configured"),
-    Channel("Movies Demo", "Movies", "Demo catalogue entry • stream not configured")
+    Channel("Movies Demo", "Movies", "Demo catalogue entry • stream not configured"),
+    Channel("Music Demo", "Music", "Demo catalogue entry • stream not configured"),
+    Channel("Football Demo", "Football", "Demo catalogue entry • stream not configured")
 )
 
 class MainActivity : ComponentActivity() {
@@ -182,7 +196,7 @@ fun JJTVApp() {
     var recentNames by remember {
         mutableStateOf(preferences.getString("recent_channels", "").orEmpty().split("|").filter { it.isNotBlank() })
     }
-    val categories = (listOf("All", "News", "Sports", "Entertainment", "Movies") + channels.map { it.category }).distinct()
+    val categories = (listOf("All", "News", "Sports", "Football", "Movies", "Music", "Entertainment") + channels.map { it.category }).distinct()
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
 
     LaunchedEffect(Unit) {
@@ -312,6 +326,19 @@ fun JJTVApp() {
                         }
                         item { SectionHeading("EXPLORE YOUR WORLD", "Browse by category") }
                         item { CategoryRow(categories, category, wide) { category = it } }
+                        item {
+                            Column(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                    .background(Panel).padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("CHANNEL DISCOVERY", color = Gold, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                Text("Browse public listings on Famelack. External streams are not hosted by JJTV; only add a feed to playback when you have permission to distribute it.", color = Muted, fontSize = 11.sp)
+                                TextButton(onClick = {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://famelack.com/")))
+                                }) { Text("OPEN FAMELACK DIRECTORY ↗", color = Gold) }
+                            }
+                        }
                         item { SectionHeading("ON YOUR SCREEN", "Featured channels") }
                     } else {
                         item {
@@ -684,7 +711,7 @@ private fun ChannelCard(
 @Composable
 private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    val streamUrl = channel.streamUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+    val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
     var compact by remember { mutableStateOf(false) }
     val player = remember(streamUrl) {
         streamUrl?.let { url ->
@@ -793,7 +820,7 @@ private fun ChannelManagerDialog(
     var category by remember { mutableStateOf("News") }
     var url by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
-    val categories = listOf("News", "Sports", "Entertainment", "Movies", "Kids", "Documentary", "Music", "Other")
+    val categories = listOf("News", "Sports", "Football", "Entertainment", "Movies", "Music", "Kids", "Documentary", "Other")
     fun beginEdit(channel: Channel?) {
         editing = channel
         name = channel?.name.orEmpty()
@@ -854,8 +881,8 @@ private fun ChannelManagerDialog(
                             val cleanUrl = url.trim()
                             when {
                                 cleanName.isBlank() -> error = "Enter a channel name."
-                                cleanUrl.isNotBlank() && !(cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) ->
-                                    error = "Stream URL must begin with http:// or https://."
+                                cleanUrl.isNotBlank() && !isPlayableHttpUrl(cleanUrl) ->
+                                    error = "Use a valid HTTP(S) stream URL. YouTube links are not supported."
                                 channels.any { it.name.equals(cleanName, true) && it.name != editing?.name } ->
                                     error = "A channel with this name already exists."
                                 else -> {
