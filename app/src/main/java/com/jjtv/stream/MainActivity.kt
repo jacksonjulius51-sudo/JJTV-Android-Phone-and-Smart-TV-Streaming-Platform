@@ -3,6 +3,7 @@ package com.jjtv.stream
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -61,6 +62,7 @@ fun JJTVApp() {
     var category by remember { mutableStateOf("All") }
     var query by remember { mutableStateOf("") }
     var activeChannel by remember { mutableStateOf<Channel?>(null) }
+    BackHandler(enabled = activeChannel != null) { activeChannel = null }
     var favourites by remember {
         mutableStateOf(preferences.getStringSet("favourites", emptySet())?.toSet() ?: emptySet())
     }
