@@ -326,19 +326,6 @@ fun JJTVApp() {
                         }
                         item { SectionHeading("EXPLORE YOUR WORLD", "Browse by category") }
                         item { CategoryRow(categories, category, wide) { category = it } }
-                        item {
-                            Column(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                                    .background(Panel).padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text("CHANNEL DISCOVERY", color = Gold, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                Text("Browse public listings on Famelack. External streams are not hosted by JJTV; only add a feed to playback when you have permission to distribute it.", color = Muted, fontSize = 11.sp)
-                                TextButton(onClick = {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://famelack.com/")))
-                                }) { Text("OPEN FAMELACK DIRECTORY ↗", color = Gold) }
-                            }
-                        }
                         item { SectionHeading("ON YOUR SCREEN", "Featured channels") }
                     } else {
                         item {
