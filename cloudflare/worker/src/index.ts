@@ -248,7 +248,7 @@ export default {
         const plan = await env.DB.prepare(
           "SELECT id, name, amount_minor AS amount, currency, provider_plan_id AS providerPlanId FROM subscription_plans WHERE id=? AND is_active=1"
         ).bind(body.planId).first<{id:number;name:string;amount:number;currency:string;providerPlanId:string|null}>();
-        if (!plan || plan.amount <= 0) return json({ error: "Subscription plan unavailable" }, 404, origin);
+        if (!plan || plan.amount <= 0 || !["UGX","KES","TZS","USD","EUR"].includes(plan.currency)) return json({ error: "Subscription plan unavailable or currency unsupported" }, 404, origin);
         const txRef = "JJTV-" + crypto.randomUUID();
         const customerName = body.name?.trim() ?? "";
         const createdSub = await env.DB.prepare(
