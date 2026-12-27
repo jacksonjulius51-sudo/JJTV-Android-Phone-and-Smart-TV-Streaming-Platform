@@ -474,3 +474,97 @@ private fun ChannelAdminContent(token: String, role: String) {
         }
     }
 }
+
+
+@Composable
+private fun SubscriptionAdminContent(token: String, role: String) {
+    val currencies = listOf("UGX", "KES", "TZS", "USD", "EUR")
+    var currency by remember { mutableStateOf("TZS") }
+    var plans by remember { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
+    var subscribers by remember { mutableStateOf<List<AdminSubscription>>(emptyList()) }
+    var code by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    var interval by remember { mutableStateOf("month") }
+    var intervalCount by remember { mutableStateOf("1") }
+    var channelIds by remember { mutableStateOf("") }
+    var providerPlanId by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var refresh by remember { mutableStateOf(0) }
+    val canManage = role == "owner" || role == "admin"
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(token, refresh) {
+        busy = true
+        try {
+            plans = AdminApi.subscriptionPlans(token)
+            subscribers = AdminApi.subscriptions(token)
+            message = null
+        } catch (e: Exception) { message = e.message ?: "Unable to load subscriptions" }
+        finally { busy = false }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Flutterwave • Visa & Mastercard", color = AdminGold, fontWeight = FontWeight.Bold)
+        Text("Each plan can use its own currency.", color = AdminMuted, fontSize = 12.sp)
+        if (canManage) {
+            Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("Create subscription plan", color = AdminGold, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(value=code,onValueChange={code=it},modifier=Modifier.fillMaxWidth(),label={Text("Plan code")},singleLine=true)
+                    OutlinedTextField(value=name,onValueChange={name=it},modifier=Modifier.fillMaxWidth(),label={Text("Plan name")},singleLine=true)
+                    Text("Currency: $currency", color=AdminText, fontWeight=FontWeight.Bold)
+                    Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        currencies.forEach { c ->
+                            TextButton(onClick={currency=c}) { Text(c,color=if(currency==c) AdminGold else AdminMuted) }
+                        }
+                    }
+                    OutlinedTextField(value=amount,onValueChange={amount=it.filter { ch -> ch.isDigit() || ch == 46.toChar() }},modifier=Modifier.fillMaxWidth(),label={Text("Price in $currency")},singleLine=true)
+                    OutlinedTextField(value=interval,onValueChange={interval=it.lowercase()},modifier=Modifier.fillMaxWidth(),label={Text("Interval: day, week, month, year")},singleLine=true)
+                    OutlinedTextField(value=intervalCount,onValueChange={intervalCount=it.filter(Char::isDigit)},modifier=Modifier.fillMaxWidth(),label={Text("Interval count")},singleLine=true)
+                    OutlinedTextField(value=channelIds,onValueChange={channelIds=it},modifier=Modifier.fillMaxWidth(),label={Text("Channel IDs (comma-separated)")},singleLine=true)
+                    OutlinedTextField(value=providerPlanId,onValueChange={providerPlanId=it},modifier=Modifier.fillMaxWidth(),label={Text("Flutterwave recurring plan ID (optional)")},singleLine=true)
+                    Button(
+                        enabled=!busy && code.matches(Regex("[a-zA-Z0-9-]{2,40}")) && name.isNotBlank() &&
+                            (amount.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO) > java.math.BigDecimal.ZERO &&
+                            interval in listOf("day","week","month","year") && (intervalCount.toIntOrNull() ?: 0) in 1..365,
+                        onClick={
+                            scope.launch {
+                                busy=true
+                                try {
+                                    val scale=if(currency=="USD" || currency=="EUR") 2 else 0
+                                    val amountMinor=amount.toBigDecimal().movePointRight(scale).setScale(0,java.math.RoundingMode.UNNECESSARY).longValueExact()
+                                    val ids=channelIds.split(",").mapNotNull { it.trim().toLongOrNull() }
+                                    AdminApi.createSubscriptionPlan(token,code,name,amountMinor,interval,intervalCount.toInt(),providerPlanId.ifBlank{null},ids,currency)
+                                    code="";name="";amount="";channelIds="";providerPlanId=""
+                                    message="Plan saved in $currency."
+                                    refresh++
+                                } catch(e:Exception) { message=e.message ?: "Unable to save plan" }
+                                finally { busy=false }
+                            }
+                        }
+                    ) { Text("Create plan") }
+                }
+            }
+        }
+        Text("Plans (${plans.size})",color=AdminText,fontWeight=FontWeight.Bold)
+        plans.forEach { plan ->
+            Card(colors=CardDefaults.cardColors(containerColor=AdminPanel),shape=RoundedCornerShape(14.dp)) {
+                Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    Text(plan.name,color=AdminText,fontWeight=FontWeight.Bold)
+                    Text("${plan.amount} ${plan.currency} • every ${plan.intervalCount} ${plan.intervalUnit}",color=AdminMuted,fontSize=12.sp)
+                }
+            }
+        }
+        Text("Subscribers (${subscribers.size})",color=AdminText,fontWeight=FontWeight.Bold)
+        subscribers.forEach { sub ->
+            Card(colors=CardDefaults.cardColors(containerColor=AdminPanel),shape=RoundedCornerShape(14.dp)) {
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Text(sub.customerEmail,color=AdminText,fontWeight=FontWeight.Bold)
+                    Text("${sub.planName} • ${sub.amount} ${sub.currency}",color=AdminMuted,fontSize=12.sp)
+                    Text("Status: ${sub.status}",color=AdminGold,fontSize=11.sp)
+                }
+            }
+        }
+        if(message!=null) Text(message!!,color=AdminGold,fontSize=12.sp)
+    }
+}
