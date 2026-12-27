@@ -1,26 +1,50 @@
 # JJTV Cloudflare API
 
-This is the initial Cloudflare Workers + D1 backend scaffold for JJTV. It is intentionally separate from HI5TZ Radio.
+Cloudflare Workers + D1 API for JJTV Viewer and the separate JJTV Admin application.
 
-## Routes
+## Public Viewer API
 
-- GET /api/health — checks Worker and D1 connectivity.
-- GET /api/channels — returns active catalogue entries.
-- POST /api/admin/channels — adds a channel; requires a Bearer admin secret.
-- PATCH /api/admin/channels — toggles a channel's active state; requires a Bearer admin secret.
+- `GET /api/health` — checks Worker and D1 connectivity.
+- `GET /api/channels` — returns active catalogue entries only.
 
-Only add streams that JJTV is authorised to distribute.
+## Protected Admin API (Phase 2A)
+
+All `/api/admin/*` routes require an HTTPS Bearer token matching the Worker secret `ADMIN_API_TOKEN` (minimum 32 characters). Never place this token in source code, a committed config file, or a Viewer APK.
+
+- `GET /api/admin/channels` — list all channels; optional `?status=active` or `?status=inactive`.
+- `POST /api/admin/channels` — create a channel as **inactive**. Activation is always a separate action.
+- `PUT /api/admin/channels` — update channel metadata and stream/logo URLs.
+- `PATCH /api/admin/channels` — explicitly activate or deactivate by numeric ID.
+- `DELETE /api/admin/channels?id=123` — safe deactivation (soft delete; no record is destroyed).
+- `GET /api/admin/audit` — latest 200 administrative actions.
+
+Validation includes HTTP(S)-only stream/logo URLs, required names/categories, duplicate-name checks and bounded input lengths. New channels default to inactive. Public Viewer responses never expose inactive records.
+
+## Phase 2A database migration
+
+For an existing D1 database, apply the additive migration exactly once:
+
+```bash
+npx wrangler d1 execute jjtv-production --remote --file=migrations/0002_admin_catalogue_audit.sql
+```
+
+The migration adds a nullable country field and an audit table; it does not delete or activate existing channel records.
+
+For a fresh database, apply the complete schema:
+
+```bash
+npx wrangler d1 execute jjtv-production --remote --file=schema.sql
+```
 
 ## Cloudflare setup
 
-1. Create a Cloudflare account and open Workers & Pages.
-2. Create a D1 database named jjtv-production.
-3. Replace the placeholder database_id in wrangler.toml with the D1 database ID.
-4. From this directory, run `npx wrangler d1 execute jjtv-production --remote --file=schema.sql`, or apply the schema through the D1 console.
-5. Create a Worker secret named ADMIN_API_TOKEN with a random value of at least 32 characters. Never commit this value.
-6. Deploy the Worker with Wrangler or connect the GitHub repository in the Cloudflare dashboard and set the Worker root directory to `cloudflare/worker`.
-7. Set ALLOWED_ORIGIN to the exact trusted web origin before enabling browser-based admin access.
+1. Confirm the D1 database binding and ID in `wrangler.toml`.
+2. Set a random `ADMIN_API_TOKEN` as a Worker secret (at least 32 characters); do not commit it.
+3. Set `ALLOWED_ORIGIN` to the exact trusted browser origin. The default is `null`, not wildcard access.
+4. Run local tests/build, apply the migration, and deploy only after explicit production approval.
 
-## Important
+## Security boundary and next step
 
-This scaffold is not deployed yet. The Android app has not yet been wired to this API, and no production channel catalogue or stream URLs are included. Admin token authentication is a bootstrap mechanism; before public production use, replace it with individual admin accounts and managed authentication.
+Phase 2A hardens the catalogue API but the shared Bearer token is a bootstrap/admin API credential, not individual user authentication. Do not embed it in the Android APK. Phase 2B must add individual administrator identities, password/session management or a managed identity provider, role checks, and a native Admin sign-in flow before the Android app is connected to protected routes.
+
+Only add stream sources JJTV is authorized to distribute. Stream checks must not bypass authentication, geo-restrictions, DRM, or broadcaster access controls.
