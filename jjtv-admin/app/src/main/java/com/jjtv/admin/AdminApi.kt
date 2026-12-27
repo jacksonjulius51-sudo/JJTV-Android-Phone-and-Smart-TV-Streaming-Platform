@@ -6,10 +6,11 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+private fun formatMoney(minor: Long, currency: String): String { val digits = if (currency == "USD" || currency == "EUR") 2 else 0; return java.math.BigDecimal.valueOf(minor, digits).stripTrailingZeros().toPlainString() }
 data class AdminSession(val token: String, val email: String, val role: String, val expiresAt: Long)
 data class SubscriptionPlan(
     val id: Long, val code: String, val name: String, val description: String?,
-    val amount: Long, val currency: String, val intervalUnit: String,
+    val amount: String, val currency: String, val intervalUnit: String,
     val intervalCount: Int, val isActive: Boolean, val providerPlanId: String?
 )
 data class AdminSubscription(
@@ -105,7 +106,7 @@ object AdminApi {
             SubscriptionPlan(
                 id=item.getLong("id"), code=item.getString("code"), name=item.getString("name"),
                 description=item.optString("description").takeIf { it.isNotBlank() && it != "null" },
-                amount=item.getLong("amount"), currency=item.optString("currency","TZS"),
+                amount=formatMoney(item.getLong("amount"), item.optString("currency","TZS")), currency=item.optString("currency","TZS"),
                 intervalUnit=item.optString("intervalUnit","month"), intervalCount=item.optInt("intervalCount",1),
                 isActive=item.optInt("isActive") == 1 || item.optBoolean("isActive"),
                 providerPlanId=item.optString("providerPlanId").takeIf { it.isNotBlank() && it != "null" }
@@ -133,7 +134,7 @@ object AdminApi {
                 status=item.getString("status"),
                 startsAt=if(item.isNull("startsAt")) null else item.optLong("startsAt"),
                 expiresAt=if(item.isNull("expiresAt")) null else item.optLong("expiresAt"),
-                planName=item.getString("planName"),amount=item.getLong("amount"),
+                planName=item.getString("planName"),amount=formatMoney(item.getLong("amount"), item.optString("currency","TZS")),
                 currency=item.optString("currency","TZS")
             )
         }
