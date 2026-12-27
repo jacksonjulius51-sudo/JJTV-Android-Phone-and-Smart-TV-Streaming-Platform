@@ -1,26 +1,56 @@
 # JJTV Cloudflare API
 
-This is the initial Cloudflare Workers + D1 backend scaffold for JJTV. It is intentionally separate from HI5TZ Radio.
+Cloudflare Workers + D1 API shared by JJTV Viewer and the separate JJTV Admin app.
 
-## Routes
+## Public Viewer API
+- `GET /api/health` — checks Worker and D1 connectivity.
+- `GET /api/channels` — returns active catalogue entries only.
 
-- GET /api/health — checks Worker and D1 connectivity.
-- GET /api/channels — returns active catalogue entries.
-- POST /api/admin/channels — adds a channel; requires a Bearer admin secret.
-- PATCH /api/admin/channels — toggles a channel's active state; requires a Bearer admin secret.
+## Individual administrator authentication (Phase 2B)
 
-Only add streams that JJTV is authorised to distribute.
+- `POST /api/admin/bootstrap` — creates the first owner account once. Requires `ADMIN_BOOTSTRAP_SECRET`, email and password (minimum 12 characters). The bootstrap secret must be generated and stored as a Cloudflare Worker secret; never commit it or place it in an APK.
+- `POST /api/admin/login` — verifies an administrator password using PBKDF2-HMAC-SHA256 (210,000 iterations), creates a random opaque session token, and returns it once.
+- `GET /api/admin/me` — returns the authenticated account.
+- `POST /api/admin/logout` — revokes the current session.
+- Sessions expire after 12 hours. Only a SHA-256 hash of the session token is stored in D1.
+- Login attempts are limited to five attempts per email in a 15-minute window.
 
-## Cloudflare setup
+Roles:
+- `owner` and `admin`: full channel administration.
+- `editor`: list, create and edit channel records; cannot activate/deactivate.
+- `viewer`: read-only.
+- New channel records are always inactive until separately activated by an owner/admin.
 
-1. Create a Cloudflare account and open Workers & Pages.
-2. Create a D1 database named jjtv-production.
-3. Replace the placeholder database_id in wrangler.toml with the D1 database ID.
-4. From this directory, run `npx wrangler d1 execute jjtv-production --remote --file=schema.sql`, or apply the schema through the D1 console.
-5. Create a Worker secret named ADMIN_API_TOKEN with a random value of at least 32 characters. Never commit this value.
-6. Deploy the Worker with Wrangler or connect the GitHub repository in the Cloudflare dashboard and set the Worker root directory to `cloudflare/worker`.
-7. Set ALLOWED_ORIGIN to the exact trusted web origin before enabling browser-based admin access.
+## Protected catalogue routes
+All require `Authorization: Bearer <session-token>`:
+- `GET /api/admin/channels` — list; optional `?status=active` or `?status=inactive`.
+- `POST /api/admin/channels` — create inactive channel.
+- `PUT /api/admin/channels` — edit channel details.
+- `PATCH /api/admin/channels` — activate/deactivate (admin/owner only).
+- `DELETE /api/admin/channels?id=123` — soft-deactivate only (admin/owner only).
+- `GET /api/admin/audit` — latest 200 administrative actions.
 
-## Important
+## Database migrations
 
-This scaffold is not deployed yet. The Android app has not yet been wired to this API, and no production channel catalogue or stream URLs are included. Admin token authentication is a bootstrap mechanism; before public production use, replace it with individual admin accounts and managed authentication.
+Apply migrations in order to an existing D1 database, exactly once each:
+```bash
+npx wrangler d1 execute jjtv-production --remote --file=migrations/0002_admin_catalogue_audit.sql
+npx wrangler d1 execute jjtv-production --remote --file=migrations/0003_admin_identity_sessions.sql
+```
+For a fresh database, apply `schema.sql`.
+
+Migration 0002 adds the country field and audit table. Migration 0003 adds admin accounts, revocable sessions, login throttling and audit actor references. These migrations do not delete or activate existing channel records.
+
+## Cloudflare configuration
+
+1. Confirm the D1 database binding and ID in `wrangler.toml`.
+2. Set a high-entropy `ADMIN_BOOTSTRAP_SECRET` as a Worker secret (at least 32 characters).
+3. Keep `ALLOWED_ORIGIN = "null"` until a specific trusted browser origin is configured. Native Android networking does not use browser CORS.
+4. Apply migrations and deploy only after explicit production approval.
+5. Call the bootstrap endpoint once over HTTPS, then securely store the owner password. The bootstrap endpoint permanently closes after the first admin account exists.
+
+## Security and release status
+
+The backend code is not deployed by this change. No D1 migration has been run. The Android Admin app must not contain a bootstrap secret or server-side API key. The app should hold the short-lived session token only in memory until Android Keystore-backed secure persistence is implemented. The current Admin UI is still a Phase 1 preview and is not yet wired to these endpoints.
+
+Only add streams JJTV is authorized to distribute. Stream checks must not bypass authentication, geo-restrictions, DRM, or broadcaster access controls.
