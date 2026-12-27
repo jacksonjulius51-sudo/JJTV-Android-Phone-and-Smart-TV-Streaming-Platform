@@ -796,7 +796,7 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit) {
 
 @Composable
 private fun NavigationBar(selected: String, onSelect: (String) -> Unit, wide: Boolean) {
-    val tabs = listOf("Home", "Live TV", "Movies", "Sports", "News", "Music", "Favourites")
+    val tabs = listOf("Home", "Live TV", "Movies", "Sports", "News", "Music", "Favourites", "Guide")
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = if (wide) 26.dp else 14.dp, vertical = 4.dp),
@@ -819,7 +819,9 @@ private fun NavigationBar(selected: String, onSelect: (String) -> Unit, wide: Bo
                         "Sports" -> "🏆  Sports"
                         "News" -> "▤  News"
                         "Music" -> "♫  Music"
-                        else -> "☆  Favourites"
+                        "Guide" -> "▦  Guide"
+                        "Favourites" -> "☆  Favourites"
+                        else -> "JJTV"
                     },
                     modifier = Modifier.padding(horizontal = if (wide) 20.dp else 15.dp, vertical = if (wide) 15.dp else 13.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -1479,13 +1481,6 @@ private fun ProgrammeGuideDialog(
                             Text(item.channelName + " • " + item.start + "–" + item.end, color = Gold, fontSize = 11.sp)
                             TextButton(onClick = { onSave(programmes - item) }) { Text("REMOVE", color = Color(0xFFFF7777)) }
                         }
-                    }
-                }
-                programmes.sortedBy { it.start }.forEach { item ->
-                    Column(Modifier.fillMaxWidth().background(PanelLight, RoundedCornerShape(10.dp)).padding(10.dp)) {
-                        Text(item.title, color = White, fontWeight = FontWeight.Bold)
-                        Text("${item.channelName} • ${item.start}–${item.end}", color = Gold, fontSize = 11.sp)
-                        TextButton(onClick = { onSave(programmes - item) }) { Text("REMOVE", color = Color(0xFFFF7777)) }
                     }
                 }
                 Text("Channel", color = Gold, fontWeight = FontWeight.Bold)
