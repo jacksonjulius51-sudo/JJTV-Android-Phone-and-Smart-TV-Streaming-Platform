@@ -69,17 +69,21 @@ function parsePlaylist(text: string, sourceUrl: string) {
       [...meta.matchAll(/([\w-]+)="([^"]*)"/g)].map(match => [match[1].toLowerCase(), match[2]])
     );
     const country = String(attrs["tvg-country"] || "");
-    if (name && !isTanzaniaChannel(name, country, sourceUrl)) {
+    const channelId = String(attrs["tvg-id"] || "");
+    const qualityText = (name + " " + channelId).toUpperCase();
+    const hdQuality = /\b(4K|UHD|2160P|1080P|720P|FULL HD|HD)\b/.test(qualityText);
+    const excludedStatus = /\[(GEO-BLOCKED|NOT 24\/7)\]/i.test(name);
+    if (name && hdQuality && !excludedStatus && !isTanzaniaChannel(name, country, sourceUrl)) {
       result.push({
-        name: name.replace(/\s*\((4K|2160P|1080P|720P|480P|HD|SD)\)\s*$/i, "").trim(),
+        name: name.replace(/\s*\((4K|2160P|1080P|720P|HD)\)\s*$/i, "").trim(),
         category: String(attrs["group-title"] || "General"),
         streamUrl: stream.toString(),
         logoUrl: String(attrs["tvg-logo"] || ""),
         country,
         sourceName: "IPTV-org public playlist",
         sourceUrl,
-        quality: (name.match(/\b(4K|2160P|1080P|720P|480P|HD|SD)\b/i)?.[0] || ""),
-        channelId: String(attrs["tvg-id"] || ""),
+        quality: (qualityText.match(/\b(4K|UHD|2160P|1080P|720P|FULL HD|HD)\b/)?.[0] || "HD"),
+        channelId,
         alternateStreamUrls: [],
       });
     }
