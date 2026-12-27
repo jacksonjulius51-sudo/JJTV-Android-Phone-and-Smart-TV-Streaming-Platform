@@ -71,7 +71,10 @@ function parsePlaylist(text: string, sourceUrl: string) {
     const country = String(attrs["tvg-country"] || "");
     const channelId = String(attrs["tvg-id"] || "");
     const qualityText = (name + " " + channelId).toUpperCase();
-    const hdQuality = /\b(4K|UHD|2160P|1080P|720P|FULL HD|HD)\b/.test(qualityText);
+    const explicitResolution = qualityText.match(/\b(2160|1080|720|576|540|480|360|240|144)P\b/);
+    const hdQuality = explicitResolution
+      ? Number(explicitResolution[1]) >= 720
+      : /\b(4K|UHD|FULL HD|HD)\b/.test(qualityText);
     const excludedStatus = /\[(GEO-BLOCKED|NOT 24\/7)\]/i.test(name);
     if (name && hdQuality && !excludedStatus && !isTanzaniaChannel(name, country, sourceUrl)) {
       result.push({
