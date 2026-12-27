@@ -36,6 +36,100 @@ function validHttpUrl(value: unknown): value is string {
   }
 }
 
+function channelKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+function isTanzaniaChannel(name: string, country: string, source: string): boolean {
+  const identity = `${name} ${country} ${source}`.toLowerCase();
+  return /\\b(tz|tza|tanzania|united republic of tanzania)\\b/.test(identity) ||
+    /\\b(tbc\\s*[12]?|itv\\s*tanzania|azam\\s*tv|clouds\\s*tv|wasafi\\s*tv|star\\s*tv\\s*tanzania|mwananchi\\s*tv|dodoma\\s*tv)\\b/.test(identity) ||
+    /\\/(countries|channels)\\/tz\\.m3u/i.test(source);
+}
+
+function parsePlaylist(text: string, sourceUrl: string) {
+  const result: Array<Record<string, unknown>> = [];
+  let meta = "";
+  for (const raw of text.split(/\\r?\\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("#EXTINF")) {
+      meta = line;
+      continue;
+    }
+    if (!line || line.startsWith("#") || !meta) continue;
+    let stream: URL;
+    try { stream = new URL(line, sourceUrl); } catch { meta = ""; continue; }
+    if (!["http:", "https:"].includes(stream.protocol) ||
+        /(^|\\.)((youtube\\.com)|(youtu\\.be)|(youtube-nocookie\\.com))$/i.test(stream.hostname)) {
+      meta = "";
+      continue;
+    }
+    const name = meta.substring(meta.lastIndexOf(",") + 1).trim();
+    const attrs = Object.fromEntries(
+      [...meta.matchAll(/([\\w-]+)=\"([^\"]*)\"/g)].map(match => [match[1].toLowerCase(), match[2]])
+    );
+    const country = String(attrs["tvg-country"] || "");
+    if (name && !isTanzaniaChannel(name, country, sourceUrl)) {
+      result.push({
+        name: name.replace(/\\s*\\((4K|2160P|1080P|720P|480P|HD|SD)\\)\\s*$/i, "").trim(),
+        category: String(attrs["group-title"] || "General"),
+        streamUrl: stream.toString(),
+        logoUrl: String(attrs["tvg-logo"] || ""),
+        country,
+        sourceName: "IPTV-org public playlist",
+        sourceUrl,
+        quality: (name.match(/\\b(4K|2160P|1080P|720P|480P|HD|SD)\\b/i)?.[0] || ""),
+        channelId: String(attrs["tvg-id"] || ""),
+        alternateStreamUrls: [],
+      });
+    }
+    meta = "";
+  }
+  return result;
+}
+
+async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown>>> {
+  const playlists = [
+    "https://iptv-org.github.io/iptv/regions/afr.m3u",
+    "https://iptv-org.github.io/iptv/categories/news.m3u",
+    "https://iptv-org.github.io/iptv/categories/movies.m3u",
+    "https://iptv-org.github.io/iptv/categories/sports.m3u",
+    "https://iptv-org.github.io/iptv/categories/music.m3u",
+  ];
+  const responses = await Promise.allSettled(playlists.map(async source => {
+    const response = await fetch(source, {
+      headers: { "user-agent": "JJTV-API/1.0", "accept": "audio/x-mpegurl, application/vnd.apple.mpegurl, */*" },
+      cf: { cacheTtl: 300, cacheEverything: true },
+    });
+    if (!response.ok) throw new Error(`Playlist HTTP ${response.status}`);
+    return parsePlaylist(await response.text(), source);
+  }));
+  const channels = new Map<string, Record<string, unknown>>();
+  for (const response of responses) {
+    if (response.status !== "fulfilled") continue;
+    for (const channel of response.value) {
+      const key = channelKey(String(channel.name || ""));
+      if (!key) continue;
+      const previous = channels.get(key);
+      if (!previous) channels.set(key, channel);
+      else {
+        const sameId = previous.channelId && channel.channelId && previous.channelId === channel.channelId;
+        const sameCountry = previous.country && channel.country &&
+          String(previous.country).toLowerCase() === String(channel.country).toLowerCase();
+        if (!previous.channelId || !channel.channelId || sameId || sameCountry) {
+          const backups = [...new Set([
+            ...((previous.alternateStreamUrls as string[]) || []),
+            String(channel.streamUrl || ""),
+            ...((channel.alternateStreamUrls as string[]) || []),
+          ].filter(url => url && url !== previous.streamUrl))];
+          previous.alternateStreamUrls = backups;
+        }
+      }
+    }
+  }
+  return [...channels.values()];
+}
+
 function isAdmin(request: Request, env: Env): boolean {
   const supplied = request.headers.get("authorization") ?? "";
   return supplied === `Bearer ${env.ADMIN_API_TOKEN}` && env.ADMIN_API_TOKEN.length >= 32;
@@ -66,7 +160,22 @@ export default {
         const { results } = await env.DB.prepare(
           "SELECT id, name, category, stream_url AS streamUrl, logo_url AS logoUrl, language FROM channels WHERE is_active = 1 ORDER BY name"
         ).all();
-        return json({ channels: results ?? [] }, 200, origin);
+        const saved = (results ?? []) as Array<Record<string, unknown>>;
+        // A fresh/empty D1 database must not make the whole viewer appear empty.
+        // Fall back to the live public playlist catalogues; retain saved admin entries.
+        const publicChannels = await getPublicFallbackChannels();
+        const merged = new Map<string, Record<string, unknown>>();
+        for (const channel of publicChannels) merged.set(channelKey(String(channel.name || "")), channel);
+        for (const channel of saved) {
+          const key = channelKey(String(channel.name || ""));
+          if (key) merged.set(key, { ...channel, alternateStreamUrls: [] });
+        }
+        return json({
+          channels: [...merged.values()],
+          catalogueSource: saved.length ? "cloud-d1+public-playlists" : "public-playlists-fallback",
+          savedChannelCount: saved.length,
+          publicPlaylistChannelCount: publicChannels.length,
+        }, 200, origin);
       }
 
       if (url.pathname === "/api/admin/channels" && request.method === "POST") {
