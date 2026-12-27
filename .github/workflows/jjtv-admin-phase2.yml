@@ -3,14 +3,17 @@ name: JJTV Admin Phase 3 Subscription Validation
 on:
   push:
     branches:
-      - feature/jjtv-admin-phase2-backend\n      - feature/jjtv-admin-phase3-flutterwave-subscriptions
+      - feature/jjtv-admin-phase2-backend
+      - feature/jjtv-admin-phase3-flutterwave-subscriptions
     paths:
       - "jjtv-admin/**"
       - "cloudflare/worker/**"
-      - ".github/workflows/jjtv-admin-phase2.yml"\n      - "cloudflare/worker/migrations/**"
+      - ".github/workflows/jjtv-admin-phase2.yml"
+      - "cloudflare/worker/migrations/**"
   pull_request:
     branches:
       - feature/jjtv-admin-phase1-foundation
+      - feature/jjtv-admin-phase2-backend
     paths:
       - "jjtv-admin/**"
       - "cloudflare/worker/**"
