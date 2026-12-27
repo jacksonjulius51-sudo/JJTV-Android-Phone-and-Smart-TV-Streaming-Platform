@@ -378,6 +378,31 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
         }
     }
 
+    // Publicly listed free-to-air beIN SPORTS XTRA HLS endpoints.
+    // These are XTRA only (not beIN SPORTS English 1/2/3); availability and
+    // playback from each region must still be verified by the player.
+    val beinXtraFeeds = listOf(
+        "https://bein-xtra-bein.amagi.tv/playlist.m3u8",
+        "https://bein-xtra-xumo.amagi.tv/playlist.m3u8",
+        "https://bein-beinxtrasports-firetv.amagi.tv/playlist.m3u8"
+    ).filter { isPlayableHttpUrl(it) }
+    if (beinXtraFeeds.isNotEmpty()) {
+        merge(
+            Channel(
+                name = "beIN SPORTS XTRA",
+                category = "Sports",
+                description = "Free-to-air English-language XTRA channel • public HLS sources; regional playback unverified",
+                streamUrl = beinXtraFeeds.first(),
+                country = "United States",
+                sourceName = "Public IPTV / Amagi CDN listings",
+                sourceUrl = "https://github.com/iptv-org/iptv",
+                quality = "1080P",
+                channelId = "beINSPORTSXTRA.us",
+                alternateStreamUrls = beinXtraFeeds.drop(1)
+            )
+        )
+    }
+
     thirdPartyPlaylists.forEach { loadPlaylist(it) }
     val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
     addMissingChannelLogos(all.values.toList(), logos)
