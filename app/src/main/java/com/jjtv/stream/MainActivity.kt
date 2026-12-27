@@ -541,7 +541,7 @@ fun JJTVApp() {
                     "Favourites" -> { selected = "Favourites"; category = "All"; query = "" }
                     else -> menuDialog = action
                 }
-            }, onSearch = { query = "" }, onNotifications = { menuDialog = "Notifications" })
+            }, onSearch = { query = if (query.isEmpty()) " " else "" }, onNotifications = { menuDialog = "Notifications" })
             NavigationBar(selected = selected, onSelect = { tab ->
                 query = ""
                 when (tab) {
@@ -550,50 +550,36 @@ fun JJTVApp() {
                     else -> { selected = tab; category = "All" }
                 }
             }, wide = wide)
-            // Search stays pinned while the channel catalogue scrolls underneath.
-            SearchBox(query = query, onQuery = { query = it }, onVoice = { startVoiceSearch() })
-            // Keep the live player docked above the scrolling channel list.
-            if (activeChannel != null) {
-                PlayerPlaceholder(channel = activeChannel!!, wide = wide, autoplay = autoplay, showHints = showPlaybackHints, quality = playbackQuality, onBack = { activeChannel = null })
-            }
+            if (query.isNotEmpty()) SearchBox(query = query, onQuery = { query = it }, onVoice = { startVoiceSearch() })
             LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(
-                        start = if (wide) 34.dp else 20.dp,
-                        end = if (wide) 34.dp else 20.dp,
-                        top = 18.dp,
-                        bottom = 28.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                    contentPadding = PaddingValues(start = if (wide) 34.dp else 20.dp, end = if (wide) 34.dp else 20.dp, top = 12.dp, bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (selected == "Home") {
-                        item { SectionHeading("YOUR ENTERTAINMENT DESTINATION", "Popular Channels") }
-                        val popular = visible.take(9)
+                        item { HomePlayerPreview(wide, onMini = { menuDialog = "Mini player" }, onClose = { activeChannel = null }) }
+                        item { SectionHeading("", "Popular Channels") }
+                        val popular = visible.take(6)
                         popular.chunked(3).forEach { rowChannels ->
                             item {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    rowChannels.forEach { channel ->
-                                        PremiumChannelTile(channel, Modifier.weight(1f), wide) { openChannel(channel) }
-                                    }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    rowChannels.forEach { channel -> PremiumChannelTile(channel, Modifier.weight(1f), wide) { openChannel(channel) } }
                                     repeat(3 - rowChannels.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                         }
-                        val sportsChannels = channels.filter { it.category.contains("sport", true) || it.category.contains("football", true) }.take(6)
-                        item { SectionHeading("LIVE ACTION", "Sports Arena") }
-                        sportsChannels.chunked(3).forEach { rowChannels ->
-                            item {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    rowChannels.forEach { channel ->
-                                        PremiumChannelTile(channel, Modifier.weight(1f), wide) { openChannel(channel) }
-                                    }
-                                    repeat(3 - rowChannels.size) { Spacer(Modifier.weight(1f)) }
-                                }
+                        item {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Sports Arena", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                                Text("See All  ›", color = Muted, fontSize = 12.sp, modifier = Modifier.clickable { selected = "Sports"; category = "Sports" })
                             }
                         }
-                        if (recentChannels.isNotEmpty()) {
-                            item { SectionHeading("PICK UP WHERE YOU LEFT OFF", "Continue Watching") }
-                            item { ContinueWatching(recentChannels, wide, onOpen = { openChannel(it) }) }
+                        item {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                SportsLeagueTile("Premier League", "♛", Modifier.weight(1f), wide) { selected = "Sports"; category = "Sports" }
+                                SportsLeagueTile("LaLiga", "⚽", Modifier.weight(1f), wide) { selected = "Sports"; category = "Sports" }
+                                SportsLeagueTile("Serie A", "A", Modifier.weight(1f), wide) { selected = "Sports"; category = "Sports" }
+                            }
                         }
                     } else {
                         item {
@@ -788,7 +774,7 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit, onSearch: () -
                         .clickable { menuExpanded = true }.focusable()
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text("⋮", color = Gold, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                        Text("☰", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 DropdownMenu(
@@ -812,7 +798,7 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit, onSearch: () -
                     Text("JJTV", color = Gold, fontSize = if (wide) 36.sp else 30.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
                     Text("2.0", color = GoldDeep, fontSize = if (wide) 20.sp else 17.sp, fontWeight = FontWeight.Bold)
                 }
-                Text("PREMIUM", color = Gold, fontSize = 8.sp, letterSpacing = 2.2.sp, fontWeight = FontWeight.Black)
+                Surface(color = Color.Transparent, contentColor = Gold, shape = RoundedCornerShape(7.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Gold)) { Text("PREMIUM", modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp), fontSize = 8.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Black) }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
@@ -943,6 +929,43 @@ private fun SearchBox(query: String, onQuery: (String) -> Unit, onVoice: () -> U
         if (query.isNotEmpty()) {
             Text("CLEAR", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onQuery("") })
         }
+    }
+}
+
+@Composable
+private fun HomePlayerPreview(wide: Boolean, onMini: () -> Unit, onClose: () -> Unit) {
+    Box(Modifier.fillMaxWidth().height(if (wide) 290.dp else 190.dp).clip(RoundedCornerShape(16.dp))
+        .background(Brush.verticalGradient(listOf(Color(0xFF18395B), Color(0xFF071522), Color(0xFF02060C))))) {
+        Text("LIVE", color = White, fontSize = 10.sp, fontWeight = FontWeight.Black,
+            modifier = Modifier.align(Alignment.TopStart).padding(10.dp).clip(RoundedCornerShape(7.dp))
+                .background(Color(0xFFE51B32)).padding(horizontal = 10.dp, vertical = 5.dp))
+        Row(Modifier.align(Alignment.TopEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Mini", color = White, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(Color(0xCC05080D)).clickable { onMini() }.padding(horizontal = 11.dp, vertical = 7.dp))
+            Text("✕ Close", color = White, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(Color(0xCC05080D)).clickable { onClose() }.padding(horizontal = 11.dp, vertical = 7.dp))
+        }
+        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("▶", color = Gold, fontSize = 35.sp, fontWeight = FontWeight.Black)
+            Text("SELECT A CHANNEL TO START LIVE TV", color = White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        }
+        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Ⅱ", color = White, fontSize = 20.sp)
+            Text("◖))", color = White, fontSize = 17.sp)
+            Text("⛶", color = White, fontSize = 20.sp)
+        }
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).height(3.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = .4f))) {
+            Box(Modifier.fillMaxWidth(.46f).fillMaxHeight().background(Color(0xFFE53935)))
+        }
+    }
+}
+
+@Composable
+private fun SportsLeagueTile(name: String, mark: String, modifier: Modifier, wide: Boolean, onClick: () -> Unit) {
+    Column(modifier.height(if (wide) 160.dp else 112.dp).clip(RoundedCornerShape(14.dp))
+        .background(Brush.verticalGradient(listOf(Color(0xFF152F55), Color(0xFF050B15))))
+        .clickable { onClick() }.focusable().padding(7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text(mark, color = Gold, fontSize = if (wide) 38.sp else 29.sp, fontWeight = FontWeight.Black)
+        Text(name, color = White, fontSize = if (wide) 13.sp else 10.sp, fontWeight = FontWeight.Bold, maxLines = 2)
     }
 }
 
