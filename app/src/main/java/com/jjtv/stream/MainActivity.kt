@@ -1513,7 +1513,7 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                playbackError = "\${error.errorCodeName}: \${error.message.orEmpty()}"
+                playbackError = "${error.errorCodeName}: ${error.message.orEmpty()}"
                 if (retryAttempt < maxAutomaticRetries) {
                     retryAttempt += 1
                     val attempt = retryAttempt
@@ -1580,6 +1580,47 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                 }
                 player.prepare()
                 player.playWhenReady = autoplay
+
+                // Detect a live HLS feed that silently remains in BUFFERING after it has played.
+                // Startup buffering is intentionally excluded; recovery is bounded per channel.
+                var hasPlayedOnce = false
+                var bufferingSinceMs = 0L
+                var stallRecoveryCount = 0
+                var stallFailureReported = false
+                while (true) {
+                    delay(1_000L)
+                    if (player.isPlaying) hasPlayedOnce = true
+                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                    val isBufferingLive = hasPlayedOnce &&
+                        player.playWhenReady &&
+                        player.playbackState == androidx.media3.common.Player.STATE_BUFFERING
+                    if (!isBufferingLive) {
+                        bufferingSinceMs = 0L
+                        stallFailureReported = false
+                        continue
+                    }
+                    if (bufferingSinceMs == 0L) bufferingSinceMs = nowMs
+                    if (nowMs - bufferingSinceMs < 15_000L || isRecovering) continue
+
+                    if (stallRecoveryCount < 2) {
+                        stallRecoveryCount += 1
+                        isRecovering = true
+                        playbackError = "Live broadcast stalled. Rejoining the live edge… ($stallRecoveryCount/2)"
+                        bufferingSinceMs = 0L
+                        try {
+                            player.seekToDefaultPosition()
+                            player.prepare()
+                            player.playWhenReady = true
+                        } catch (recoveryError: Throwable) {
+                            isRecovering = false
+                            playbackError = "Live recovery failed: ${recoveryError.javaClass.simpleName}: ${recoveryError.message.orEmpty()}"
+                        }
+                    } else if (!stallFailureReported) {
+                        stallFailureReported = true
+                        isRecovering = false
+                        playbackError = "This channel remained stalled after 2 recovery attempts. Try again or check the source feed."
+                    }
+                }
             } catch (error: Throwable) {
                 playbackError = "Unable to start stream: ${error.javaClass.simpleName}: ${error.message.orEmpty()}"
             }
