@@ -2,6 +2,8 @@ export interface Env {
   DB: D1Database;
   ADMIN_BOOTSTRAP_SECRET: string;
   ALLOWED_ORIGIN?: string;
+  FLUTTERWAVE_SECRET_KEY?: string;
+  FLUTTERWAVE_WEBHOOK_HASH?: string;
 }
 
 type ChannelInput = {
@@ -157,6 +159,127 @@ export default {
         return json({ token: rawToken, tokenType: "Bearer", expiresAt, admin: { id:user.id, email:user.email, role:user.role } }, 200, origin);
       }
 
+
+      if (url.pathname === "/api/subscription-plans" && request.method === "GET") {
+        const { results } = await env.DB.prepare(
+          "SELECT id, code, name, description, amount_minor AS amount, currency, interval_unit AS intervalUnit, interval_count AS intervalCount FROM subscription_plans WHERE is_active = 1 ORDER BY amount_minor"
+        ).all();
+        return json({ plans: results ?? [] }, 200, origin);
+      }
+
+      if (url.pathname === "/api/payments/flutterwave/webhook" && request.method === "POST") {
+        if (!env.FLUTTERWAVE_SECRET_KEY || !env.FLUTTERWAVE_WEBHOOK_HASH ||
+            !constantTimeEqual(request.headers.get("verif-hash") ?? "", env.FLUTTERWAVE_WEBHOOK_HASH)) {
+          return json({ error: "Unauthorized webhook" }, 401, origin);
+        }
+        const event = await request.json() as { event?: string; data?: { id?: number|string; tx_ref?: string } };
+        const transactionId = event.data?.id;
+        const txRef = event.data?.tx_ref;
+        if (!transactionId || !cleanText(txRef, 120)) return json({ received: true, ignored: true }, 200, origin);
+        const eventKey = String(transactionId) + ":" + String(event.event ?? "unknown");
+        const payloadHash = await sha256(JSON.stringify(event));
+        const already = await env.DB.prepare(
+          "SELECT id FROM payment_webhook_events WHERE provider='flutterwave' AND event_key=?"
+        ).bind(eventKey).first<{id:number}>();
+        if (already) return json({ received: true, duplicate: true }, 200, origin);
+
+        const verificationResponse = await fetch("https://api.flutterwave.com/v3/transactions/" + encodeURIComponent(String(transactionId)) + "/verify", {
+          headers: { "Authorization": "Bearer " + env.FLUTTERWAVE_SECRET_KEY, "Accept": "application/json" }
+        });
+        if (!verificationResponse.ok) return json({ error: "Payment verification unavailable" }, 502, origin);
+        const verification = await verificationResponse.json() as {
+          status?: string; data?: { id?: number; tx_ref?: string; status?: string; amount?: number;
+            currency?: string; customer?: { email?: string } };
+        };
+        const tx = verification.data;
+        if (verification.status !== "success" || !tx || tx.status !== "successful" || tx.tx_ref !== txRef) {
+          await env.DB.prepare(
+            "INSERT OR IGNORE INTO payment_webhook_events (provider,event_key,event_type,payload_hash,processed_at) VALUES ('flutterwave',?,?,?,?)"
+          ).bind(eventKey, event.event ?? "unverified", payloadHash, Math.floor(Date.now()/1000)).run();
+          return json({ received: true, verified: false }, 200, origin);
+        }
+        const payment = await env.DB.prepare(
+          "SELECT id, plan_id AS planId, customer_ref AS customerRef, customer_email AS customerEmail, amount_minor AS amount, currency, status FROM payment_transactions WHERE tx_ref=?"
+        ).bind(txRef).first<{id:number;planId:number;customerRef:string;customerEmail:string;amount:number;currency:string;status:string}>();
+        if (!payment || payment.status === "successful" ||
+            Number(tx.amount) < payment.amount || tx.currency !== payment.currency ||
+            (tx.customer?.email && tx.customer.email.toLowerCase() !== payment.customerEmail.toLowerCase())) {
+          return json({ received: true, verified: false }, 200, origin);
+        }
+        const plan = await env.DB.prepare(
+          "SELECT interval_unit AS intervalUnit, interval_count AS intervalCount FROM subscription_plans WHERE id=?"
+        ).bind(payment.planId).first<{intervalUnit:string;intervalCount:number}>();
+        if (!plan) return json({ received: true, verified: false }, 200, origin);
+        const now = Math.floor(Date.now()/1000);
+        const unitSeconds: Record<string, number> = { day:86400, week:604800, month:2592000, year:31536000 };
+        const expiresAt = now + (unitSeconds[plan.intervalUnit] ?? 2592000) * plan.intervalCount;
+        const existingSub = await env.DB.prepare(
+          "SELECT id FROM subscriptions WHERE customer_ref=? AND plan_id=? AND status IN ('pending','active','past_due') ORDER BY id DESC LIMIT 1"
+        ).bind(payment.customerRef, payment.planId).first<{id:number}>();
+        let subscriptionId = existingSub?.id;
+        if (subscriptionId) {
+          await env.DB.prepare("UPDATE subscriptions SET status='active', starts_at=COALESCE(starts_at,?), expires_at=?, updated_at=CURRENT_TIMESTAMP WHERE id=?")
+            .bind(now, expiresAt, subscriptionId).run();
+        } else {
+          const created = await env.DB.prepare(
+            "INSERT INTO subscriptions (customer_ref,customer_email,plan_id,status,starts_at,expires_at) VALUES (?,?,?,'active',?,?) RETURNING id"
+          ).bind(payment.customerRef, payment.customerEmail, payment.planId, now, expiresAt).first<{id:number}>();
+          subscriptionId = created?.id;
+        }
+        await env.DB.prepare(
+          "UPDATE payment_transactions SET subscription_id=?,status='successful',provider_transaction_id=?,verified_at=?,raw_verified_payload=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
+        ).bind(subscriptionId ?? null, String(tx.id ?? transactionId), now, JSON.stringify(tx), payment.id).run();
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO payment_webhook_events (provider,event_key,event_type,payload_hash,processed_at) VALUES ('flutterwave',?,?,?,?)"
+        ).bind(eventKey, event.event ?? "charge.completed", payloadHash, now).run();
+        await env.DB.prepare(
+          "INSERT INTO subscription_audit_log (subscription_id,payment_transaction_id,action,details) VALUES (?,?,?,?)"
+        ).bind(subscriptionId ?? null, payment.id, "payment.verified", JSON.stringify({ provider:"flutterwave", txRef })).run();
+        return json({ received: true, verified: true }, 200, origin);
+      }
+
+      if (url.pathname === "/api/payments/flutterwave/checkout" && request.method === "POST") {
+        if (!env.FLUTTERWAVE_SECRET_KEY) return json({ error: "Card payments are not configured yet" }, 503, origin);
+        const body = await request.json() as { planId?: number; customerRef?: string; email?: string; name?: string };
+        if (!Number.isSafeInteger(body.planId) || !cleanText(body.customerRef, 128) ||
+            !validEmail(body.email) || (body.name !== undefined && !cleanText(body.name, 120))) {
+          return json({ error: "planId, customerRef and valid email are required" }, 400, origin);
+        }
+        const plan = await env.DB.prepare(
+          "SELECT id, name, amount_minor AS amount, currency, provider_plan_id AS providerPlanId FROM subscription_plans WHERE id=? AND is_active=1"
+        ).bind(body.planId).first<{id:number;name:string;amount:number;currency:string;providerPlanId:string|null}>();
+        if (!plan || plan.amount <= 0) return json({ error: "Subscription plan unavailable" }, 404, origin);
+        const txRef = "JJTV-" + crypto.randomUUID();
+        const customerName = body.name?.trim() ?? "";
+        const createdSub = await env.DB.prepare(
+          "INSERT INTO subscriptions (customer_ref,customer_email,customer_name,plan_id,status) VALUES (?,?,?,?,'pending') RETURNING id"
+        ).bind(body.customerRef.trim(), body.email.trim().toLowerCase(), customerName || null, plan.id).first<{id:number}>();
+        await env.DB.prepare(
+          "INSERT INTO payment_transactions (subscription_id,plan_id,customer_ref,customer_email,tx_ref,amount_minor,currency,status) VALUES (?,?,?,?,?,?,?,'pending')"
+        ).bind(createdSub?.id ?? null, plan.id, body.customerRef.trim(), body.email.trim().toLowerCase(), txRef, plan.amount, plan.currency).run();
+        const payload: Record<string, unknown> = {
+          tx_ref: txRef, amount: plan.amount, currency: plan.currency,
+          redirect_url: new URL("/payment-result", request.url).toString(),
+          customer: { email: body.email.trim().toLowerCase(), name: customerName },
+          customizations: { title: "JJTV Subscription", description: plan.name },
+          meta: { customer_ref: body.customerRef.trim(), plan_id: plan.id }
+        };
+        if (plan.providerPlanId && /^\d+$/.test(plan.providerPlanId)) payload.payment_plan = Number(plan.providerPlanId);
+        const response = await fetch("https://api.flutterwave.com/v3/payments", {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + env.FLUTTERWAVE_SECRET_KEY, "Content-Type": "application/json", "Accept": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const checkout = await response.json() as { status?: string; message?: string; data?: { link?: string } };
+        if (!response.ok || checkout.status !== "success" || !checkout.data?.link) {
+          await env.DB.prepare("UPDATE payment_transactions SET status='failed',updated_at=CURRENT_TIMESTAMP WHERE tx_ref=?").bind(txRef).run();
+          await env.DB.prepare("UPDATE subscriptions SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(createdSub?.id ?? 0).run();
+          return json({ error: "Unable to create card checkout" }, 502, origin);
+        }
+        await env.DB.prepare("UPDATE payment_transactions SET checkout_url=? WHERE tx_ref=?").bind(checkout.data.link, txRef).run();
+        return json({ checkoutUrl: checkout.data.link, txRef, provider: "flutterwave" }, 200, origin);
+      }
+
       if (url.pathname.startsWith("/api/admin/")) {
         const admin = await authenticatedAdmin(request, env);
         if (!admin) return json({ error: "Unauthorized" }, 401, origin);
@@ -233,6 +356,86 @@ export default {
             await audit(env,"channel.deactivated",id,{via:"delete"},admin.id);
             return json({deactivated:true},200,origin);
           }
+        }
+
+
+        if (url.pathname === "/api/admin/subscription-plans") {
+          const canManage = admin.role === "owner" || admin.role === "admin";
+          if (request.method !== "GET" && !canManage) return json({ error: "Owner or admin role required" }, 403, origin);
+          if (request.method === "GET") {
+            const { results } = await env.DB.prepare(
+              "SELECT p.id,p.code,p.name,p.description,p.amount_minor AS amount,p.currency,p.interval_unit AS intervalUnit,p.interval_count AS intervalCount,p.is_active AS isActive,p.provider_plan_id AS providerPlanId,(SELECT COUNT(*) FROM subscription_plan_channels pc WHERE pc.plan_id=p.id) AS channelCount FROM subscription_plans p ORDER BY p.id DESC"
+            ).all();
+            return json({ plans: results ?? [] }, 200, origin);
+          }
+          if (request.method === "POST") {
+            const body = await request.json() as {code?:string;name?:string;description?:string;amount?:number;currency?:string;intervalUnit?:string;intervalCount?:number;channelIds?:number[];providerPlanId?:string|null;isActive?:boolean};
+            if (!cleanText(body.code,40) || !/^[a-z0-9-]+$/.test(body.code) || !cleanText(body.name,100) ||
+                !Number.isSafeInteger(body.amount) || (body.amount ?? 0) < 0 ||
+                !["day","week","month","year"].includes(body.intervalUnit ?? "") ||
+                !Number.isSafeInteger(body.intervalCount) || (body.intervalCount ?? 0) < 1 || (body.intervalCount ?? 0) > 365 ||
+                (body.currency !== undefined && !/^[A-Z]{3}$/.test(body.currency))) {
+              return json({ error: "Invalid plan fields" }, 400, origin);
+            }
+            const result = await env.DB.prepare(
+              "INSERT INTO subscription_plans (code,name,description,amount_minor,currency,interval_unit,interval_count,provider_plan_id,is_active,created_by,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id"
+            ).bind(body.code,body.name.trim(),body.description?.trim()||null,body.amount,body.currency||"TZS",body.intervalUnit,body.intervalCount,body.providerPlanId||null,body.isActive?1:0,admin.id,admin.id).first<{id:number}>();
+            for (const channelId of (body.channelIds ?? [])) {
+              if (!Number.isSafeInteger(channelId) || channelId <= 0) continue;
+              await env.DB.prepare("INSERT OR IGNORE INTO subscription_plan_channels (plan_id,channel_id) SELECT ?,id FROM channels WHERE id=?")
+                .bind(result?.id ?? 0,channelId).run();
+            }
+            await env.DB.prepare("INSERT INTO subscription_audit_log (actor_admin_id,action,details) VALUES (?,?,?)")
+              .bind(admin.id,"plan.created",JSON.stringify({planId:result?.id,code:body.code})).run();
+            return json({ created:true, id:result?.id },201,origin);
+          }
+          if (request.method === "PUT") {
+            const body = await request.json() as {id?:number;name?:string;description?:string;amount?:number;currency?:string;intervalUnit?:string;intervalCount?:number;channelIds?:number[];providerPlanId?:string|null;isActive?:boolean};
+            if (!Number.isSafeInteger(body.id) || !cleanText(body.name,100) || !Number.isSafeInteger(body.amount) ||
+                (body.amount ?? -1) < 0 || !["day","week","month","year"].includes(body.intervalUnit ?? "") ||
+                !Number.isSafeInteger(body.intervalCount) || (body.intervalCount ?? 0) < 1 ||
+                (body.currency !== undefined && !/^[A-Z]{3}$/.test(body.currency))) return json({error:"Invalid plan fields"},400,origin);
+            const updated = await env.DB.prepare(
+              "UPDATE subscription_plans SET name=?,description=?,amount_minor=?,currency=?,interval_unit=?,interval_count=?,provider_plan_id=?,is_active=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
+            ).bind(body.name.trim(),body.description?.trim()||null,body.amount,body.currency||"TZS",body.intervalUnit,body.intervalCount,body.providerPlanId||null,body.isActive?1:0,admin.id,body.id).run();
+            if (!updated.meta.changes) return json({error:"Plan not found"},404,origin);
+            if (Array.isArray(body.channelIds)) {
+              await env.DB.prepare("DELETE FROM subscription_plan_channels WHERE plan_id=?").bind(body.id).run();
+              for (const channelId of body.channelIds) {
+                if (!Number.isSafeInteger(channelId) || channelId <= 0) continue;
+                await env.DB.prepare("INSERT OR IGNORE INTO subscription_plan_channels (plan_id,channel_id) SELECT ?,id FROM channels WHERE id=?")
+                  .bind(body.id,channelId).run();
+              }
+            }
+            await env.DB.prepare("INSERT INTO subscription_audit_log (actor_admin_id,action,details) VALUES (?,?,?)")
+              .bind(admin.id,"plan.updated",JSON.stringify({planId:body.id})).run();
+            return json({updated:true},200,origin);
+          }
+        }
+
+        if (url.pathname === "/api/admin/subscriptions" && request.method === "GET") {
+          if (admin.role === "viewer") {
+            const {results}=await env.DB.prepare("SELECT s.id,s.customer_email AS customerEmail,s.status,s.starts_at AS startsAt,s.expires_at AS expiresAt,p.name AS planName,p.amount_minor AS amount,p.currency FROM subscriptions s JOIN subscription_plans p ON p.id=s.plan_id ORDER BY s.id DESC LIMIT 500").all();
+            return json({subscriptions:results??[]},200,origin);
+          }
+          const {results}=await env.DB.prepare("SELECT s.id,s.customer_ref AS customerRef,s.customer_email AS customerEmail,s.customer_name AS customerName,s.status,s.starts_at AS startsAt,s.expires_at AS expiresAt,p.name AS planName,p.amount_minor AS amount,p.currency FROM subscriptions s JOIN subscription_plans p ON p.id=s.plan_id ORDER BY s.id DESC LIMIT 500").all();
+          return json({subscriptions:results??[]},200,origin);
+        }
+        if (url.pathname === "/api/admin/subscriptions" && request.method === "PATCH") {
+          if (admin.role !== "owner" && admin.role !== "admin") return json({error:"Owner or admin role required"},403,origin);
+          const body=await request.json() as {id?:number;status?:string;extendDays?:number};
+          if (!Number.isSafeInteger(body.id) || !["active","suspended","cancelled"].includes(body.status ?? "") ||
+              (body.extendDays !== undefined && (!Number.isSafeInteger(body.extendDays)||body.extendDays<1||body.extendDays>3650))) {
+            return json({error:"Invalid subscription update"},400,origin);
+          }
+          const current=await env.DB.prepare("SELECT expires_at AS expiresAt FROM subscriptions WHERE id=?").bind(body.id).first<{expiresAt:number|null}>();
+          if (!current) return json({error:"Subscription not found"},404,origin);
+          const newExpiry=body.extendDays ? Math.max(current.expiresAt ?? Math.floor(Date.now()/1000),Math.floor(Date.now()/1000))+body.extendDays*86400 : current.expiresAt;
+          await env.DB.prepare("UPDATE subscriptions SET status=?,expires_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+            .bind(body.status,newExpiry,body.id).run();
+          await env.DB.prepare("INSERT INTO subscription_audit_log (subscription_id,actor_admin_id,action,details) VALUES (?,?,?,?)")
+            .bind(body.id,admin.id,"subscription.admin_update",JSON.stringify({status:body.status,extendDays:body.extendDays??null})).run();
+          return json({updated:true,expiresAt:newExpiry},200,origin);
         }
 
         if (url.pathname === "/api/admin/audit" && request.method === "GET") {
