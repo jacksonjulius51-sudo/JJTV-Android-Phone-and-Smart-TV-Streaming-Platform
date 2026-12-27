@@ -126,7 +126,8 @@ private fun isTanzaniaChannel(channel: Channel): Boolean {
     val country = channel.country?.trim()?.lowercase().orEmpty()
     if (country in setOf("tz", "tza", "tanzania", "united republic of tanzania")) return true
     val source = channel.sourceUrl?.lowercase().orEmpty()
-    if (source.contains("/countries/tz.m3u") || source.contains("/streams/tz.m3u")) return true
+    if (source.contains("/countries/tz.m3u") || source.contains("/streams/tz.m3u") ||
+        source.contains("/channels/tz.m3u") || source.contains("/regions/tz.m3u")) return true
     val identity = listOf(channel.name, channel.description, channel.sourceName).joinToString(" ").lowercase()
     return Regex("\\b(tbc\\s*[12]?|itv\\s*tanzania|azam\\s*tv|clouds\\s*tv|wasafi\\s*tv|star\\s*tv\\s*tanzania|mwananchi\\s*tv|dodoma\\s*tv|ibn\\s*tv(?:\\s*africa)?|mahaasin\\s*tv|tanzania\\s*safari\\s*channel)\\b")
         .containsMatchIn(identity)
@@ -246,10 +247,14 @@ private fun addMissingChannelLogos(channels: List<Channel>, logos: Map<String, S
     }
 
 private val thirdPartyPlaylists = listOf(
-    // Broad international catalogue plus category-specific sports entries.
-    // Tanzania's country playlist is intentionally excluded per JJTV catalogue rules.
-    "https://iptv-org.github.io/iptv/index.m3u",
-    "https://iptv-org.github.io/iptv/categories/sports.m3u"
+    // These are channel-bearing playlists. index.m3u is a directory of relative
+    // playlist paths, not a media-channel playlist, so parsing it as streams yields zero.
+    // Keep Tanzania excluded per JJTV catalogue rules.
+    "https://iptv-org.github.io/iptv/regions/afr.m3u",
+    "https://iptv-org.github.io/iptv/categories/news.m3u",
+    "https://iptv-org.github.io/iptv/categories/movies.m3u",
+    "https://iptv-org.github.io/iptv/categories/sports.m3u",
+    "https://iptv-org.github.io/iptv/categories/music.m3u"
 )
 
 private fun normaliseChannelCategory(value: String): String {
@@ -314,43 +319,67 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
 
 private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispatchers.IO) {
     val all = linkedMapOf<String, Channel>()
-    thirdPartyPlaylists.forEach { playlist ->
+    val visited = mutableSetOf<String>()
+
+    fun merge(channel: Channel) {
+        if (isTanzaniaChannel(channel)) return
+        val key = channelKey(channel.name)
+        val existing = all[key]
+        if (existing == null) {
+            all[key] = channel
+        } else {
+            val sameId = existing.channelId != null && channel.channelId != null &&
+                existing.channelId == channel.channelId
+            val sameCountry = existing.country != null && channel.country != null &&
+                existing.country.equals(channel.country, true)
+            val noConflictingId = existing.channelId == null || channel.channelId == null || sameId
+            if (noConflictingId && (sameId || sameCountry ||
+                    (existing.channelId == null && channel.channelId == null))) {
+                all[key] = existing.copy(
+                    alternateStreamUrls = (existing.alternateStreamUrls + listOfNotNull(channel.streamUrl) +
+                        channel.alternateStreamUrls).filter { isPlayableHttpUrl(it) && it != existing.streamUrl }.distinct()
+                )
+            }
+        }
+    }
+
+    suspend fun loadPlaylist(playlist: String, depth: Int = 0) {
+        if (depth > 1 || !visited.add(playlist)) return
         try {
             val connection = (URL(playlist).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 12000
                 readTimeout = 25000
-                setRequestProperty("User-Agent", "JJTV-Android/1.0")
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "JJTV-Android/1.2")
                 setRequestProperty("Accept", "audio/x-mpegurl, application/vnd.apple.mpegurl, */*")
             }
-            try {
-                if (connection.responseCode in 200..299) {
-                    val body = connection.inputStream.bufferedReader().use { it.readText() }
-                    parseM3uChannels(body, playlist).forEach { channel ->
-                        val key = channelKey(channel.name)
-                        val existing = all[key]
-                        if (existing == null) {
-                            all[key] = channel
-                        } else {
-                            val sameId = existing.channelId != null && channel.channelId != null &&
-                                existing.channelId == channel.channelId
-                            val sameCountry = existing.country != null && channel.country != null &&
-                                existing.country.equals(channel.country, true)
-                            val noConflictingId = existing.channelId == null || channel.channelId == null || sameId
-                            if (noConflictingId && (sameId || sameCountry ||
-                                    (existing.channelId == null && channel.channelId == null))) {
-                                all[key] = existing.copy(
-                                    alternateStreamUrls = (existing.alternateStreamUrls + listOfNotNull(channel.streamUrl) +
-                                        channel.alternateStreamUrls).filter { isPlayableHttpUrl(it) && it != existing.streamUrl }.distinct()
-                                )
-                            }
-                        }
-                    }
+            val body = try {
+                if (connection.responseCode !in 200..299) return
+                connection.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                connection.disconnect()
+            }
+
+            // Resolve nested M3U playlist references against their parent URL.
+            // Never pass a playlist index's relative path to ExoPlayer as a stream URL.
+            val nested = mutableListOf<String>()
+            body.lineSequence().map { it.trim() }
+                .filter { it.isNotBlank() && !it.startsWith("#") }
+                .forEach { line ->
+                    val resolved = try { URL(URL(playlist), line).toString() } catch (_: Exception) { "" }
+                    if (resolved.substringBefore("?").endsWith(".m3u", true) &&
+                        isPlayableHttpUrl(resolved)) nested += resolved
                 }
-            } finally { connection.disconnect() }
-        } catch (_: Exception) { /* Continue with the next public playlist. */ }
+            parseM3uChannels(body, playlist).forEach(::merge)
+            nested.distinct().forEach { loadPlaylist(it, depth + 1) }
+        } catch (_: Exception) {
+            // One unavailable provider playlist must not cancel the remaining sources.
+        }
     }
-    val logos = fetchChannelLogos()
+
+    thirdPartyPlaylists.forEach { loadPlaylist(it) }
+    val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
     addMissingChannelLogos(all.values.toList(), logos)
 }
 
@@ -561,7 +590,9 @@ fun JJTVApp() {
             .filterNot { isTanzaniaChannel(it) }
             .distinctBy { channelKey(it.name) }
         val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
-        channels = addMissingChannelLogos(merged, logos)
+        // Do not erase a previously cached catalogue when both remote sources fail.
+        // Prefer freshly merged data, otherwise retain the last known channel list.
+        channels = if (merged.isNotEmpty()) addMissingChannelLogos(merged, logos) else channels
 
         val configured = channels.count { isPlayableHttpUrl(it.streamUrl) }
         val missing = channels.size - configured
