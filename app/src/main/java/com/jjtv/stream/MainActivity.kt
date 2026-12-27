@@ -525,7 +525,7 @@ fun JJTVApp() {
     )) {
         Column(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(BlueTop, Blue, Color(0xFF031A38)))
+                Brush.verticalGradient(listOf(Color(0xFF02060D), Blue, Color(0xFF01040A)))
             ).statusBarsPadding()
         ) {
             Header(wide, onMenuAction = { action ->
@@ -817,7 +817,7 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit, onSearch: () -
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
             Text("⌕", color = White, fontSize = 27.sp, modifier = Modifier.clickable { onSearch() }.focusable())
-            Text("♟", color = Gold, fontSize = 20.sp, modifier = Modifier.clickable { onNotifications() }.focusable())
+            Text("🔔", color = Gold, fontSize = 18.sp, modifier = Modifier.clickable { onNotifications() }.focusable())
         }
     }
 }
