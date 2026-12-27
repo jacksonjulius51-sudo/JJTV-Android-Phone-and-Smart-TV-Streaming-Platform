@@ -236,12 +236,10 @@ private fun addMissingChannelLogos(channels: List<Channel>, logos: Map<String, S
     }
 
 private val thirdPartyPlaylists = listOf(
-    "https://iptv-org.github.io/iptv/countries/tz.m3u",
-    "https://iptv-org.github.io/iptv/regions/afr.m3u",
-    "https://iptv-org.github.io/iptv/categories/news.m3u",
-    "https://iptv-org.github.io/iptv/categories/movies.m3u",
-    "https://iptv-org.github.io/iptv/categories/sports.m3u",
-    "https://iptv-org.github.io/iptv/categories/music.m3u"
+    // Broad international catalogue plus category-specific sports entries.
+    // Tanzania's country playlist is intentionally excluded per JJTV catalogue rules.
+    "https://iptv-org.github.io/iptv/index.m3u",
+    "https://iptv-org.github.io/iptv/categories/sports.m3u"
 )
 
 private fun normaliseChannelCategory(value: String): String {
@@ -264,6 +262,7 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
     var logo: String? = null
     var country: String? = null
     var quality: String? = null
+    var channelId: String? = null
     val attribute = Regex("([\\w-]+)=\"([^\"]*)\"")
     text.lineSequence().forEach { raw ->
         val line = raw.trim()
@@ -277,6 +276,7 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                 category = normaliseChannelCategory(attrs["group-title"].orEmpty())
                 logo = attrs["tvg-logo"]?.takeIf { isPlayableHttpUrl(it) }
                 country = attrs["tvg-country"]?.takeIf { it.isNotBlank() }
+                channelId = attrs["tvg-id"]?.takeIf { it.isNotBlank() }
                 quality = Regex("(?i)\\b(4k|2160p|1080p|720p|480p|hd|sd)\\b")
                     .find(name)?.value?.uppercase()
             }
@@ -291,10 +291,11 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                         country = country,
                         sourceName = "iptv-org public playlist",
                         sourceUrl = playlistUrl,
-                        quality = quality
+                        quality = quality,
+                        channelId = channelId
                     )
                 }
-                name = ""; category = "General"; logo = null; country = null; quality = null
+                name = ""; category = "General"; logo = null; country = null; quality = null; channelId = null
             }
         }
     }
@@ -316,8 +317,24 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
                 if (connection.responseCode in 200..299) {
                     val body = connection.inputStream.bufferedReader().use { it.readText() }
                     parseM3uChannels(body, playlist).forEach { channel ->
-                        val key = channel.name.lowercase()
-                        if (!all.containsKey(key)) all[key] = channel
+                        val key = channelKey(channel.name)
+                        val existing = all[key]
+                        if (existing == null) {
+                            all[key] = channel
+                        } else {
+                            val sameId = existing.channelId != null && channel.channelId != null &&
+                                existing.channelId == channel.channelId
+                            val sameCountry = existing.country != null && channel.country != null &&
+                                existing.country.equals(channel.country, true)
+                            val noConflictingId = existing.channelId == null || channel.channelId == null || sameId
+                            if (noConflictingId && (sameId || sameCountry ||
+                                    (existing.channelId == null && channel.channelId == null))) {
+                                all[key] = existing.copy(
+                                    alternateStreamUrls = (existing.alternateStreamUrls + listOfNotNull(channel.streamUrl) +
+                                        channel.alternateStreamUrls).filter { isPlayableHttpUrl(it) && it != existing.streamUrl }.distinct()
+                                )
+                            }
+                        }
                     }
                 }
             } finally { connection.disconnect() }
