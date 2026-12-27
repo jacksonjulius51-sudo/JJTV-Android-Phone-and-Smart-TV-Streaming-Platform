@@ -588,37 +588,24 @@ fun JJTVApp() {
                 }
             }, wide = wide)
             if (showSearchBox) SearchBox(query = query, onQuery = { query = it }, onVoice = { startVoiceSearch() })
+            // The single primary player is fixed above the scrolling catalogue.
+            // Channel browsing scrolls independently; playback never moves off-screen.
+            activeChannel?.let { channel ->
+                PlayerPlaceholder(
+                    channel = channel,
+                    wide = wide,
+                    autoplay = true,
+                    showHints = showPlaybackHints,
+                    quality = playbackQuality,
+                    onBack = { activeChannel = null }
+                )
+            }
             LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(start = if (wide) 34.dp else 20.dp, end = if (wide) 34.dp else 20.dp, top = 12.dp, bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    if (activeChannel != null) {
-                        item {
-                            PlayerPlaceholder(
-                                channel = activeChannel!!,
-                                wide = wide,
-                                autoplay = true,
-                                showHints = showPlaybackHints,
-                                quality = playbackQuality,
-                                onBack = { activeChannel = null }
-                            )
-                        }
-                    }
                     if (selected == "Home") {
-                        item {
-                            val beinSportsOne = channels.firstOrNull {
-                                it.name.contains("beIN Sports 1", ignoreCase = true) ||
-                                    it.name.contains("beIN SPORTS1", ignoreCase = true)
-                            }
-                            HomePlayerPreview(
-                                wide = wide,
-                                channelName = beinSportsOne?.name ?: "beIN SPORTS 1",
-                                onSelect = { if (beinSportsOne != null) openChannel(beinSportsOne) else { selected = "Live TV"; category = "Sports"; query = "beIN Sports 1" } },
-                                onMini = { menuDialog = "Mini player" },
-                                onClose = { activeChannel = null }
-                            )
-                        }
                         item { SectionHeading("", "Popular Channels") }
                         val popular = visible.take(6)
                         popular.chunked(3).forEach { rowChannels ->
