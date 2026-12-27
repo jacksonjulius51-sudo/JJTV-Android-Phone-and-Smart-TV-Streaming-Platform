@@ -1200,6 +1200,34 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
+    // Keep the display awake only while the selected broadcast is actively playing.
+    DisposableEffect(player) {
+        val activity = context.findActivity()
+        if (player == null || activity == null) return@DisposableEffect onDispose { }
+        val window = activity.window
+        fun syncKeepScreenOn() {
+            if (player.isPlaying) {
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                syncKeepScreenOn()
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                syncKeepScreenOn()
+            }
+        }
+        player.addListener(listener)
+        syncKeepScreenOn()
+        onDispose {
+            player.removeListener(listener)
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     fun retryCurrentStream(resetAttempts: Boolean = false) {
         if (player == null || streamUrl == null) return
         if (resetAttempts) retryAttempt = 0
