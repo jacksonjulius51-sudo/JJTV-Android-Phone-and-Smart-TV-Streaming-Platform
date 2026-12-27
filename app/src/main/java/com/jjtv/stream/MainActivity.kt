@@ -1535,17 +1535,6 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     DisposableEffect(player, streamUrl) {
         if (player == null) return@DisposableEffect onDispose { }
         val listener = object : androidx.media3.common.Player.Listener {
-            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                val selectedVideo = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
-                val selectedAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
-                trackStatus = when {
-                    selectedVideo && selectedAudio -> "Audio + video tracks detected"
-                    selectedAudio && !selectedVideo -> "Audio is available, but no playable video track is selected"
-                    selectedVideo && !selectedAudio -> "Video track detected; audio track is missing"
-                    else -> "No selected audio/video tracks yet"
-                }
-            }
-
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 playbackError = "${error.errorCodeName}: ${error.message.orEmpty()}"
                 if (retryAttempt < maxAutomaticRetries) {
@@ -1585,10 +1574,13 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 val hasVideo = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
                 val hasAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
+                val selectedVideo = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+                val selectedAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                 trackStatus = when {
-                    hasVideo && hasAudio -> "Audio + video tracks detected"
-                    hasAudio -> "Audio available, but no video track — checking backup feeds"
-                    hasVideo -> "Video track detected; audio track is missing"
+                    selectedVideo && selectedAudio -> "Audio + video tracks detected"
+                    selectedAudio && !selectedVideo -> "Audio is available, but no playable video track is selected"
+                    selectedVideo && !selectedAudio -> "Video track detected; audio track is missing"
+                    hasVideo && hasAudio -> "Audio/video tracks available; waiting for selection"
                     else -> "Waiting for audio/video tracks…"
                 }
                 if (player.playbackState == androidx.media3.common.Player.STATE_READY && !hasVideo) {
