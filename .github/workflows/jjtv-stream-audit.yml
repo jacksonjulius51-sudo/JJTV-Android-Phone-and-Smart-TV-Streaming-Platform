@@ -1,0 +1,54 @@
+name: JJTV Read-Only Stream Audit
+
+on:
+  push:
+    branches:
+      - diagnostics/stream-audit-2026-12-27
+    paths:
+      - scripts/jjtv_stream_audit.py
+      - .github/workflows/jjtv-stream-audit.yml
+  workflow_dispatch:
+    inputs:
+      max_channels:
+        description: Maximum unique channels to probe
+        required: false
+        default: "3000"
+      workers:
+        description: Concurrent ffprobe workers
+        required: false
+        default: "16"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Probe configured public playlist channels
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout diagnostic branch
+        uses: actions/checkout@v4
+
+      - name: Install ffprobe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Run read-only stream audit
+        env:
+          MAX_CHANNELS: \${{ github.event.inputs.max_channels || '3000' }}
+          AUDIT_WORKERS: \${{ github.event.inputs.workers || '16' }}
+          PROBE_TIMEOUT: "20"
+        run: python3 scripts/jjtv_stream_audit.py
+
+      - name: Upload redacted audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jjtv-stream-audit-\${{ github.run_number }}
+          path: |
+            jjtv-stream-audit.csv
+            jjtv-stream-audit-summary.json
+          if-no-files-found: warn
+          retention-days: 14
