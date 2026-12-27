@@ -558,7 +558,19 @@ fun JJTVApp() {
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (selected == "Home") {
-                        item { HomePlayerPreview(wide, onMini = { menuDialog = "Mini player" }, onClose = { activeChannel = null }) }
+                        item {
+                            val beinSportsOne = channels.firstOrNull {
+                                it.name.contains("beIN Sports 1", ignoreCase = true) ||
+                                    it.name.contains("beIN SPORTS1", ignoreCase = true)
+                            }
+                            HomePlayerPreview(
+                                wide = wide,
+                                channelName = beinSportsOne?.name ?: "beIN SPORTS 1",
+                                onSelect = { if (beinSportsOne != null) openChannel(beinSportsOne) else { selected = "Live TV"; category = "Sports"; query = "beIN Sports 1" } },
+                                onMini = { menuDialog = "Mini player" },
+                                onClose = { activeChannel = null }
+                            )
+                        }
                         item { SectionHeading("", "Popular Channels") }
                         val popular = visible.take(6)
                         popular.chunked(3).forEach { rowChannels ->
@@ -934,7 +946,7 @@ private fun SearchBox(query: String, onQuery: (String) -> Unit, onVoice: () -> U
 }
 
 @Composable
-private fun HomePlayerPreview(wide: Boolean, onMini: () -> Unit, onClose: () -> Unit) {
+private fun HomePlayerPreview(wide: Boolean, channelName: String, onSelect: () -> Unit, onMini: () -> Unit, onClose: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(if (wide) 290.dp else 190.dp).clip(RoundedCornerShape(16.dp))
         .background(Brush.verticalGradient(listOf(Color(0xFF18395B), Color(0xFF071522), Color(0xFF02060C))))) {
         Text("LIVE", color = White, fontSize = 10.sp, fontWeight = FontWeight.Black,
@@ -946,7 +958,9 @@ private fun HomePlayerPreview(wide: Boolean, onMini: () -> Unit, onClose: () -> 
         }
         Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("▶", color = Gold, fontSize = 35.sp, fontWeight = FontWeight.Black)
-            Text("SELECT A CHANNEL TO START LIVE TV", color = White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(channelName, color = White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+            Text("LIVE SPORTS • SELECT TO WATCH", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { onSelect() }.padding(horizontal = 12.dp, vertical = 7.dp))
         }
         Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Ⅱ", color = White, fontSize = 20.sp)
