@@ -433,22 +433,35 @@ fun JJTVApp() {
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
 
     LaunchedEffect(Unit) {
+        cloudStatus = "Checking JJTV catalogue and stream sources…"
         val cloudChannels = try { fetchCloudChannels() } catch (_: Exception) { emptyList() }
-        if (cloudChannels.isNotEmpty()) {
-            val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
-            channels = addMissingChannelLogos(cloudChannels, logos)
-            cloudStatus = "JJTV cloud catalogue • ${cloudChannels.size} channels loaded; broadcaster logos matched where available."
-        } else {
-            cloudStatus = "Loading public third-party channel playlists…"
-            val imported = try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
-            if (imported.isNotEmpty()) {
-                channels = imported
-                cloudStatus = "Third-party playlists connected • ${imported.size} channels imported from Tanzania and Africa lists."
-            } else {
-                channels = emptyList()
-                cloudStatus = "No playable channel entries returned. Check internet or retry the catalogue."
+        val imported = try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
+        val importedByName = imported.groupBy { channelKey(it.name) }
+        val cloudNames = cloudChannels.map { channelKey(it.name) }.toSet()
+
+        // Keep the JJTV catalogue as the primary list, but fill missing stream
+        // URLs from exact-name matches in the configured public playlists.
+        val enrichedCloud = cloudChannels.map { cloud ->
+            if (isPlayableHttpUrl(cloud.streamUrl)) cloud
+            else {
+                val match = importedByName[channelKey(cloud.name)]?.firstOrNull()
+                if (match != null) cloud.copy(
+                    streamUrl = match.streamUrl,
+                    sourceName = match.sourceName,
+                    sourceUrl = match.sourceUrl,
+                    quality = cloud.quality ?: match.quality
+                ) else cloud
             }
         }
+        // Also retain playlist entries not already represented by the cloud catalogue.
+        val additional = imported.filterNot { channelKey(it.name) in cloudNames }
+        val merged = (enrichedCloud + additional).distinctBy { channelKey(it.name) }
+        val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
+        channels = addMissingChannelLogos(merged, logos)
+
+        val configured = channels.count { isPlayableHttpUrl(it.streamUrl) }
+        val missing = channels.size - configured
+        cloudStatus = "JJTV catalogue • ${channels.size} channels • ${configured} with stream URLs • ${missing} need a verified stream source."
     }
 
     LaunchedEffect(favourites) {
