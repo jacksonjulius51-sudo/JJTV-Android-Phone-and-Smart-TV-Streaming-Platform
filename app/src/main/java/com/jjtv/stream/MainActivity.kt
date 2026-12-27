@@ -360,6 +360,7 @@ fun JJTVApp() {
         try { voiceSearchLauncher.launch(intent) } catch (_: Exception) { menuDialog = "Voice search unavailable" }
     }
     var activeChannel by remember { mutableStateOf<Channel?>(null) }
+    var startupAutoplayHandled by remember { mutableStateOf(false) }
     var showChannelManager by remember { mutableStateOf(false) }
     var showAppSettings by remember { mutableStateOf(false) }
     var showProfiles by remember { mutableStateOf(false) }
@@ -462,6 +463,28 @@ fun JJTVApp() {
         val configured = channels.count { isPlayableHttpUrl(it.streamUrl) }
         val missing = channels.size - configured
         cloudStatus = "JJTV catalogue • ${channels.size} channels • ${configured} with stream URLs • ${missing} need a verified stream source."
+    }
+
+    LaunchedEffect(channels) {
+        if (!startupAutoplayHandled && channels.isNotEmpty()) {
+            startupAutoplayHandled = true
+            val launchChannel = channels.firstOrNull {
+                it.name.contains("beIN Sports 1", ignoreCase = true) ||
+                    it.name.contains("beIN SPORTS1", ignoreCase = true)
+            }
+            if (launchChannel != null) {
+                if (parentalEnabled && launchChannel.category in restrictedCategories && parentalPinHash.isNotBlank()) {
+                    pendingChannel = launchChannel
+                    pinEntry = ""
+                    pinError = ""
+                    showPinPrompt = true
+                } else {
+                    activeChannel = launchChannel
+                }
+            } else {
+                cloudStatus = "beIN Sports 1 is not in the current catalogue; startup autoplay could not start."
+            }
+        }
     }
 
     LaunchedEffect(favourites) {
@@ -570,6 +593,18 @@ fun JJTVApp() {
                     contentPadding = PaddingValues(start = if (wide) 34.dp else 20.dp, end = if (wide) 34.dp else 20.dp, top = 12.dp, bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    if (activeChannel != null) {
+                        item {
+                            PlayerPlaceholder(
+                                channel = activeChannel!!,
+                                wide = wide,
+                                autoplay = true,
+                                showHints = showPlaybackHints,
+                                quality = playbackQuality,
+                                onBack = { activeChannel = null }
+                            )
+                        }
+                    }
                     if (selected == "Home") {
                         item {
                             val beinSportsOne = channels.firstOrNull {
