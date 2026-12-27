@@ -9,5 +9,6 @@ database_id = "0c2927e3-b203-460f-99ac-7292d4e64c5a"
 migrations_dir = "migrations"
 
 [vars]
-# Set ALLOWED_ORIGIN to the exact admin/app web origin when known.
-ALLOWED_ORIGIN = "*"
+# Browser access remains disabled until the exact trusted Admin web origin is configured.
+# Native Android requests do not rely on browser CORS.
+ALLOWED_ORIGIN = "null"

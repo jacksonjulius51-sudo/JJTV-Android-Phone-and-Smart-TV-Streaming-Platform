@@ -30,8 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 private val AdminBackground = Color(0xFF071522)
 private val AdminPanel = Color(0xFF10283D)
@@ -73,20 +76,30 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun JJTVAdminApp() {
-    var showPreview by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var session by remember { mutableStateOf<AdminSession?>(null) }
+    var authError by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var selectedSection by remember { mutableStateOf("Dashboard") }
+    val scope = rememberCoroutineScope()
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = AdminBackground
-    ) {
-        if (showPreview) {
+    Surface(modifier = Modifier.fillMaxSize(), color = AdminBackground) {
+        val activeSession = session
+        if (activeSession != null) {
             AdminDashboard(
+                token = activeSession.token,
+                role = activeSession.role,
                 selectedSection = selectedSection,
                 onSelectSection = { selectedSection = it },
-                onSignOut = { showPreview = false }
+                onSignOut = {
+                    scope.launch {
+                        try { AdminApi.logout(activeSession.token) } catch (_: Exception) { }
+                        session = null
+                        password = ""
+                        authError = null
+                    }
+                }
             )
         } else {
             AdminLogin(
@@ -94,7 +107,23 @@ private fun JJTVAdminApp() {
                 onEmailChange = { email = it },
                 password = password,
                 onPasswordChange = { password = it },
-                onPreview = { showPreview = true }
+                loading = busy,
+                error = authError,
+                onLogin = {
+                    scope.launch {
+                        busy = true
+                        authError = null
+                        try {
+                            session = AdminApi.login(email, password)
+                            password = ""
+                            selectedSection = "Dashboard"
+                        } catch (error: Exception) {
+                            authError = error.message ?: "Unable to sign in. Check your connection."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
             )
         }
     }
@@ -106,7 +135,9 @@ private fun AdminLogin(
     onEmailChange: (String) -> Unit,
     password: String,
     onPasswordChange: (String) -> Unit,
-    onPreview: () -> Unit
+    loading: Boolean,
+    error: String?,
+    onLogin: () -> Unit
 ) {
     BoxWithConstraints(
         modifier = Modifier
@@ -148,26 +179,23 @@ private fun AdminLogin(
                 visualTransformation = PasswordVisualTransformation()
             )
             Button(
-                onClick = { },
-                enabled = false,
+                onClick = onLogin,
+                enabled = !loading && email.isNotBlank() && password.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
                     disabledContainerColor = AdminBlue.copy(alpha = 0.45f),
                     disabledContentColor = AdminText.copy(alpha = 0.65f)
                 )
             ) {
-                Text("SECURE SIGN-IN — NOT CONNECTED")
+                Text(if (loading) "SIGNING IN…" else "SECURE SIGN IN")
             }
             Text(
-                "Authentication will be activated after the secure backend is implemented. These fields do not send or save credentials.",
+                "Sign in using your administrator account. Credentials are sent only to the JJTV HTTPS API.",
                 color = AdminMuted,
                 fontSize = 12.sp
             )
-            TextButton(
-                onClick = onPreview,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            ) {
-                Text("Preview admin dashboard", color = AdminGold)
+            if (error != null) {
+                Text(error, color = Color(0xFFFF8A80), fontSize = 12.sp)
             }
         }
     }
@@ -181,6 +209,8 @@ private val adminSections = listOf(
 
 @Composable
 private fun AdminDashboard(
+    token: String,
+    role: String,
     selectedSection: String,
     onSelectSection: (String) -> Unit,
     onSignOut: () -> Unit
@@ -196,7 +226,7 @@ private fun AdminDashboard(
                 )
                 Column(Modifier.weight(1f).fillMaxSize()) {
                     AdminTopBar(onSignOut)
-                    AdminContent(selectedSection, Modifier.weight(1f))
+                    AdminContent(selectedSection, token, role, Modifier.weight(1f))
                 }
             }
         } else {
@@ -215,7 +245,7 @@ private fun AdminDashboard(
                         }
                     }
                 }
-                AdminContent(selectedSection, Modifier.weight(1f))
+                AdminContent(selectedSection, token, role, Modifier.weight(1f))
             }
         }
     }
@@ -278,16 +308,16 @@ private fun AdminTopBar(onSignOut: () -> Unit) {
     ) {
         Column {
             Text("JJTV ADMIN", color = AdminText, fontWeight = FontWeight.Bold)
-            Text("Platform control centre", color = AdminMuted, fontSize = 11.sp)
+            Text("Authenticated administration", color = AdminMuted, fontSize = 11.sp)
         }
         TextButton(onClick = onSignOut) {
-            Text("Exit preview", color = AdminGold)
+            Text("Sign out", color = AdminGold)
         }
     }
 }
 
 @Composable
-private fun AdminContent(section: String, modifier: Modifier = Modifier) {
+private fun AdminContent(section: String, token: String, role: String, modifier: Modifier = Modifier) {
     Column(
         modifier
             .verticalScroll(rememberScrollState())
@@ -295,21 +325,9 @@ private fun AdminContent(section: String, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(section, color = AdminText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = AdminPanelAlt),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("DESIGN PREVIEW ONLY", color = AdminGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "The admin backend is not connected. No live channel, user, schedule or platform data is being changed.",
-                    color = AdminText,
-                    fontSize = 13.sp
-                )
-            }
-        }
-
-        if (section == "Dashboard") {
+        if (section == "Channels") {
+            ChannelAdminContent(token, role)
+        } else if (section == "Dashboard") {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard("Channels", "—", "Awaiting backend", Modifier.weight(1f))
                 MetricCard("Stream health", "—", "Not connected", Modifier.weight(1f))
@@ -371,6 +389,86 @@ private fun MetricCard(
             Text(title, color = AdminMuted, fontSize = 11.sp)
             Text(value, color = AdminGold, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
             Text(caption, color = AdminMuted, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun ChannelAdminContent(token: String, role: String) {
+    var channels by remember { mutableStateOf<List<AdminChannel>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableStateOf(0) }
+    var name by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("News") }
+    var streamUrl by remember { mutableStateOf("") }
+    var logoUrl by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(token, refreshKey) {
+        loading = true
+        try { channels = AdminApi.channels(token); message = null }
+        catch (error: Exception) { message = error.message ?: "Unable to load channels" }
+        finally { loading = false }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Live catalogue", color = AdminGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text("New channels are saved inactive. Only an authorized administrator can activate them.", color = AdminMuted, fontSize = 12.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Add channel", color = AdminText, fontWeight = FontWeight.Bold)
+                OutlinedTextField(value = name, onValueChange = { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Channel name") }, singleLine = true)
+                OutlinedTextField(value = category, onValueChange = { category = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Category") }, singleLine = true)
+                OutlinedTextField(value = streamUrl, onValueChange = { streamUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Authorized stream URL") }, singleLine = true)
+                OutlinedTextField(value = logoUrl, onValueChange = { logoUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Logo URL (optional)") }, singleLine = true)
+                Button(onClick = {
+                    scope.launch {
+                        saving = true
+                        try {
+                            AdminApi.createChannel(token, name, category, streamUrl, logoUrl.ifBlank { null })
+                            name = ""; streamUrl = ""; logoUrl = ""
+                            message = "Channel added as inactive. Verify it before activation."
+                            refreshKey++
+                        } catch (error: Exception) { message = error.message ?: "Could not add channel" }
+                        finally { saving = false }
+                    }
+                }, enabled = !saving && name.isNotBlank() && category.isNotBlank() && streamUrl.startsWith("https://")) {
+                    Text(if (saving) "Saving…" else "Add inactive channel")
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text("Channels (" + channels.size + ")", color = AdminText, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { refreshKey++ }, enabled = !loading) { Text("Refresh", color = AdminGold) }
+        }
+        if (loading) Text("Loading catalogue…", color = AdminMuted)
+        if (message != null) Text(message!!, color = AdminGold, fontSize = 12.sp)
+        channels.forEach { channel ->
+            Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(channel.name, color = AdminText, fontWeight = FontWeight.Bold)
+                            Text(channel.category, color = AdminMuted, fontSize = 11.sp)
+                        }
+                        Text(if (channel.isActive) "ACTIVE" else "INACTIVE", color = if (channel.isActive) Color(0xFF8FE3B0) else AdminGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(channel.streamUrl, color = AdminMuted, fontSize = 10.sp, maxLines = 1)
+                    if (role == "owner" || role == "admin") {
+                        TextButton(onClick = {
+                            scope.launch {
+                                try {
+                                    AdminApi.setActive(token, channel.id, !channel.isActive)
+                                    message = if (channel.isActive) "Channel deactivated." else "Channel activated."
+                                    refreshKey++
+                                } catch (error: Exception) { message = error.message ?: "Activation update failed" }
+                            }
+                        }) { Text(if (channel.isActive) "Deactivate" else "Activate", color = AdminGold) }
+                    }
+                }
+            }
         }
     }
 }
