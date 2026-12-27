@@ -203,7 +203,7 @@ private fun AdminLogin(
 
 private val adminSections = listOf(
     "Dashboard", "Channels", "Stream Health", "Categories",
-    "EPG & Schedule", "Users", "Parental Controls", "Analytics",
+    "EPG & Schedule", "Users", "Subscriptions & Payments", "Parental Controls", "Analytics",
     "Announcements", "Admin Security", "System"
 )
 
@@ -327,7 +327,7 @@ private fun AdminContent(section: String, token: String, role: String, modifier:
         Text(section, color = AdminText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         if (section == "Channels") {
             ChannelAdminContent(token, role)
-        } else if (section == "Dashboard") {
+        } else if (section == "Subscriptions & Payments") {\n            SubscriptionAdminContent(token, role)\n        } else if (section == "Dashboard") {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard("Channels", "—", "Awaiting backend", Modifier.weight(1f))
                 MetricCard("Stream health", "—", "Not connected", Modifier.weight(1f))
