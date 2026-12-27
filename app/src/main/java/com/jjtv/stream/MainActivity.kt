@@ -42,10 +42,12 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 
-private val Navy = Color(0xFF050D19)
-private val NavyTop = Color(0xFF102541)
-private val Panel = Color(0xFF132943)
-private val PanelLight = Color(0xFF1B3552)
+// JJTV official brand palette: royal blue + luxury gold.
+private val Blue = Color(0xFF062B5B)
+private val BlueTop = Color(0xFF0A4A91)
+private val Panel = Color(0xFF0B376D)
+private val PanelLight = Color(0xFF14518F)
+private val ElectricBlue = Color(0xFF1677D2)
 private val Gold = Color(0xFFFFC857)
 private val GoldDeep = Color(0xFFD99A28)
 private val Muted = Color(0xFFAAB9CC)
@@ -297,10 +299,10 @@ class MainActivity : ComponentActivity() {
 private fun CrashReportScreen(report: String, onRetry: () -> Unit) {
     val context = LocalContext.current
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Gold, background = Navy, surface = Panel, onBackground = White, onSurface = White
+        primary = Gold, background = Blue, surface = Panel, onBackground = White, onSurface = White
     )) {
         Column(
-            Modifier.fillMaxSize().background(Navy).statusBarsPadding().padding(20.dp),
+            Modifier.fillMaxSize().background(Blue).statusBarsPadding().padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("JJTV CRASH REPORT", color = Gold, fontSize = 23.sp, fontWeight = FontWeight.Black)
@@ -326,7 +328,7 @@ private fun CrashReportScreen(report: String, onRetry: () -> Unit) {
                     context.startActivity(Intent.createChooser(send, "Share JJTV crash report"))
                 },
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Blue)
             ) { Text("SHARE CRASH REPORT") }
             OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
                 Text("RETRY JJTV", color = Gold)
@@ -518,12 +520,12 @@ fun JJTVApp() {
     }
 
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Gold, secondary = GoldDeep, background = Navy, surface = Panel,
-        onPrimary = Navy, onBackground = White, onSurface = White
+        primary = Gold, secondary = GoldDeep, background = Blue, surface = Panel,
+        onPrimary = Blue, onBackground = White, onSurface = White
     )) {
         Column(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(NavyTop, Navy, Color(0xFF030812)))
+                Brush.verticalGradient(listOf(BlueTop, Blue, Color(0xFF031A38)))
             ).statusBarsPadding()
         ) {
             Header(wide, onMenuAction = { action ->
@@ -806,7 +808,7 @@ private fun NavigationBar(selected: String, onSelect: (String) -> Unit, wide: Bo
             val active = selected == tab
             Surface(
                 color = if (active) Gold else Panel.copy(alpha = .42f),
-                contentColor = if (active) Navy else White,
+                contentColor = if (active) Blue else White,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.clip(RoundedCornerShape(16.dp))
                     .clickable { onSelect(tab) }.focusable()
@@ -850,7 +852,7 @@ private fun HeroBanner(wide: Boolean, onWatch: () -> Unit) {
             Text("Your world.\nOne screen.", color = White, fontSize = if (wide) 38.sp else 31.sp, lineHeight = if (wide) 43.sp else 36.sp, fontWeight = FontWeight.Black)
             Text("Live television, entertainment and more — together.", color = Muted, fontSize = if (wide) 14.sp else 12.sp)
             Surface(
-                color = Gold, contentColor = Navy, shape = RoundedCornerShape(12.dp),
+                color = Gold, contentColor = Blue, shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.padding(top = 5.dp).clickable { onWatch() }.focusable()
             ) {
                 Text("EXPLORE LIVE TV   ›", modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp), fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = .5.sp)
@@ -903,7 +905,7 @@ private fun ContinueWatching(channels: List<Channel>, wide: Boolean, onOpen: (Ch
             ) {
                 Box(
                     Modifier.fillMaxWidth().height(if (wide) 104.dp else 88.dp)
-                        .background(Brush.linearGradient(listOf(PanelLight, Color(0xFF263D55)))),
+                        .background(Brush.linearGradient(listOf(PanelLight, Color(0xFF15528A)))),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("▶", color = Gold, fontSize = 29.sp)
@@ -923,7 +925,7 @@ private fun CategoryRow(categories: List<String>, category: String, wide: Boolea
             val active = category == item
             Surface(
                 color = if (active) Gold else Panel,
-                contentColor = if (active) Navy else Muted,
+                contentColor = if (active) Blue else Muted,
                 shape = RoundedCornerShape(13.dp),
                 modifier = Modifier.clickable { onSelect(item) }.focusable()
             ) {
@@ -943,7 +945,7 @@ private fun ChannelCard(
 ) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-            .background(Brush.linearGradient(listOf(PanelLight.copy(alpha = .96f), Panel, Color(0xFF0D1C30))))
+            .background(Brush.linearGradient(listOf(PanelLight.copy(alpha = .96f), Panel, Color(0xFF08244A))))
             .clickable { onPlay() }.focusable()
             .padding(if (wide) 20.dp else 15.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1163,7 +1165,7 @@ private fun ChannelManagerDialog(
                     if (channels.size > 35) {
                         Text("Showing the first 35 of ${channels.size} channels to keep settings responsive. Use search in Live TV to find channels; editing any item here remains available.", color = Muted, fontSize = 10.sp)
                     }
-                    Button(onClick = { beginEdit(null) }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
+                    Button(onClick = { beginEdit(null) }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Blue)) {
                         Text("＋ ADD CHANNEL")
                     }
                 } else {
@@ -1216,7 +1218,7 @@ private fun ChannelManagerDialog(
                                     error = ""
                                 }
                             }
-                        }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
+                        }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Blue)) {
                             Text("SAVE")
                         }
                     }
@@ -1310,7 +1312,7 @@ private fun ProfileManagerDialog(
                     if (clean.isBlank()) error = "Enter a profile name."
                     else if (profiles.any { it.equals(clean, true) }) error = "That profile already exists."
                     else { onUpdate(profiles + clean); onSelect(clean); newName = "" }
-                }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
+                }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Blue)) {
                     Text("ADD PROFILE")
                 }
                 Text("Profiles are stored locally on this device. Separate cloud accounts and per-profile synced history require secure backend services.", color = Muted, fontSize = 10.sp)
@@ -1383,7 +1385,7 @@ private fun ParentalControlsDialog(
                         pin != confirm -> error = "PIN entries do not match."
                         else -> { onSetPin(pin); pin = ""; confirm = ""; error = "PIN saved." }
                     }
-                }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
+                }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Blue)) {
                     Text("SAVE PIN")
                 }
                 Text("PIN hash is stored locally on this device. This is a device-level control, not a substitute for a secure family account system.", color = Muted, fontSize = 10.sp)
@@ -1508,7 +1510,7 @@ private fun ProgrammeGuideDialog(
                             title = ""; start = ""; end = ""; error = ""
                         }
                     }
-                }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
+                }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Blue)) {
                     Text("ADD LISTING")
                 }
                 Text("Live programme data is not fetched automatically yet; connect a licensed EPG feed for automatic updates.", color = Muted, fontSize = 10.sp)
