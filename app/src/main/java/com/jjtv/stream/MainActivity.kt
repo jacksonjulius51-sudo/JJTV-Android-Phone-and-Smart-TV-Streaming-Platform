@@ -342,6 +342,7 @@ fun JJTVApp() {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("jjtv_user_data", android.content.Context.MODE_PRIVATE) }
     var selected by remember { mutableStateOf("Home") }
+    var showSearchBox by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf("All") }
     var query by remember { mutableStateOf("") }
     var menuDialog by remember { mutableStateOf<String?>(null) }
@@ -541,7 +542,7 @@ fun JJTVApp() {
                     "Favourites" -> { selected = "Favourites"; category = "All"; query = "" }
                     else -> menuDialog = action
                 }
-            }, onSearch = { query = if (query.isEmpty()) " " else "" }, onNotifications = { menuDialog = "Notifications" })
+            }, onSearch = { showSearchBox = !showSearchBox; if (!showSearchBox) query = "" }, onNotifications = { menuDialog = "Notifications" })
             NavigationBar(selected = selected, onSelect = { tab ->
                 query = ""
                 when (tab) {
@@ -550,7 +551,7 @@ fun JJTVApp() {
                     else -> { selected = tab; category = "All" }
                 }
             }, wide = wide)
-            if (query.isNotEmpty()) SearchBox(query = query, onQuery = { query = it }, onVoice = { startVoiceSearch() })
+            if (showSearchBox) SearchBox(query = query, onQuery = { query = it }, onVoice = { startVoiceSearch() })
             LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(start = if (wide) 34.dp else 20.dp, end = if (wide) 34.dp else 20.dp, top = 12.dp, bottom = 18.dp),
@@ -793,12 +794,12 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit, onSearch: () -
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("JJTV", color = Gold, fontSize = if (wide) 36.sp else 30.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
-                    Text("2.0", color = GoldDeep, fontSize = if (wide) 20.sp else 17.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("JJTV", color = Gold, fontSize = if (wide) 36.sp else 30.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
+                Text("2.0", color = GoldDeep, fontSize = if (wide) 20.sp else 17.sp, fontWeight = FontWeight.Bold)
+                Surface(color = Color.Transparent, contentColor = Gold, shape = RoundedCornerShape(7.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Gold)) {
+                    Text("PREMIUM", modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp), fontSize = 8.sp, letterSpacing = .5.sp, fontWeight = FontWeight.Black)
                 }
-                Surface(color = Color.Transparent, contentColor = Gold, shape = RoundedCornerShape(7.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Gold)) { Text("PREMIUM", modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp), fontSize = 8.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Black) }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
