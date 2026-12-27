@@ -112,8 +112,9 @@ export default {
 
       if (url.pathname === "/api/admin/bootstrap" && request.method === "POST") {
         const body = await request.json() as { email?: string; password?: string; bootstrapSecret?: string };
-        if (!env.ADMIN_BOOTSTRAP_SECRET || env.ADMIN_BOOTSTRAP_SECRET.length < 32 ||
-            !constantTimeEqual(body.bootstrapSecret ?? "", env.ADMIN_BOOTSTRAP_SECRET)) {
+        if (typeof body.bootstrapSecret !== "string" ||
+            !env.ADMIN_BOOTSTRAP_SECRET || env.ADMIN_BOOTSTRAP_SECRET.length < 32 ||
+            !constantTimeEqual(body.bootstrapSecret, env.ADMIN_BOOTSTRAP_SECRET)) {
           return json({ error: "Unauthorized" }, 401, origin);
         }
         if (!validEmail(body.email) || !validPassword(body.password)) {
