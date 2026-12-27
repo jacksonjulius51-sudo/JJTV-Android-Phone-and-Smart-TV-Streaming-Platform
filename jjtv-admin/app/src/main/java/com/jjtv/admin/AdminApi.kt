@@ -16,7 +16,7 @@ data class SubscriptionPlan(
 data class AdminSubscription(
     val id: Long, val customerEmail: String, val status: String,
     val startsAt: Long?, val expiresAt: Long?, val planName: String,
-    val amount: Long, val currency: String
+    val amount: String, val currency: String
 )
 data class AdminChannel(
     val id: Long, val name: String, val category: String, val streamUrl: String,
