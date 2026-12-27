@@ -1411,6 +1411,35 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
+    // Keep PiP parameters registered with the activity while the live player is active.
+    // Android 12+ uses these parameters for automatic PiP when the user leaves the app.
+    DisposableEffect(activity, player) {
+        if (activity == null || player == null ||
+            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+            return@DisposableEffect onDispose { }
+        }
+        fun updatePictureInPictureParams() {
+            try {
+                activity.setPictureInPictureParams(buildPlayerPipParams())
+            } catch (_: Exception) {
+                // Explicit PiP entry below still reports actionable errors to the UI.
+            }
+        }
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                updatePictureInPictureParams()
+            }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                updatePictureInPictureParams()
+            }
+        }
+        player.addListener(listener)
+        updatePictureInPictureParams()
+        onDispose {
+            player.removeListener(listener)
+        }
+    }
+
     fun retryCurrentStream(resetAttempts: Boolean = false) {
         if (player == null || streamUrl == null) return
         if (resetAttempts) retryAttempt = 0
