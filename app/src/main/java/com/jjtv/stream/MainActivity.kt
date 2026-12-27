@@ -597,6 +597,7 @@ fun JJTVApp() {
                     "Programme guide" -> showGuide = true
                     "Admin analytics" -> showAnalytics = true
                     "Parental controls" -> showParentalSettings = true
+                    "Sports Centre" -> { selected = "Sports"; category = "Sports"; query = "" }
                     "News", "Sports", "Entertainment", "Movies" -> { selected = "Live TV"; category = action; query = "" }
                     "Favourites" -> { selected = "Favourites"; category = "All"; query = "" }
                     else -> menuDialog = action
@@ -891,7 +892,7 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit, onSearch: () -
                 ) {
                     Text("JJTV MENU", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Black,
                         letterSpacing = 1.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
-                    listOf("All channels", "News", "Sports", "Entertainment", "Movies", "Favourites",
+                    listOf("All channels", "News", "Sports Centre", "Entertainment", "Movies", "Favourites",
                         "Channel settings", "App settings", "Profiles", "Programme guide", "Parental controls", "Help & about").forEach { item ->
                         DropdownMenuItem(
                             text = { Text(item, color = White, fontSize = 14.sp) },
