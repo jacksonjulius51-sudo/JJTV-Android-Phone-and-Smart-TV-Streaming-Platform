@@ -103,6 +103,33 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
 
 private fun channelKey(value: String): String = value.lowercase().replace(Regex("[^a-z0-9]+"), "")
 
+private fun countryFlag(country: String?): String {
+    val value = country?.trim().orEmpty()
+    if (value.isBlank()) return "🌍"
+    val code = when (value.lowercase()) {
+        "tanzania", "tz" -> "TZ"
+        "kenya", "ke" -> "KE"
+        "uganda", "ug" -> "UG"
+        "rwanda", "rw" -> "RW"
+        "burundi", "bi" -> "BI"
+        "south sudan", "ss" -> "SS"
+        "somalia", "so" -> "SO"
+        "nigeria", "ng" -> "NG"
+        "ghana", "gh" -> "GH"
+        "south africa", "za" -> "ZA"
+        "united states", "usa", "us" -> "US"
+        "united kingdom", "uk", "gb" -> "GB"
+        "bolivia", "bo" -> "BO"
+        "international", "world" -> "UN"
+        else -> value.uppercase().takeIf { it.length == 2 && it.all(Char::isLetter) } ?: ""
+    }
+    if (code.isBlank()) return "🌍"
+    if (code == "UN") return "🌐"
+    val first = Character.codePointAt(code, 0) - 65 + 0x1F1E6
+    val second = Character.codePointAt(code, 1) - 65 + 0x1F1E6
+    return String(Character.toChars(first)) + String(Character.toChars(second))
+}
+
 private suspend fun fetchChannelLogos(): Map<String, String> = withContext(Dispatchers.IO) {
     val connection = (URL("https://iptv-org.github.io/api/channels.json").openConnection() as HttpURLConnection).apply {
         connectTimeout = 10000
@@ -584,9 +611,7 @@ fun JJTVApp() {
                         }
                     }
                     item {
-                        StatusNote(
-                            "$cloudStatus Channel playback requires a configured, authorised stream source. Favourites and viewing history remain saved on this device."
-                        )
+                        StatusNote("Channel availability can vary by broadcaster and region. Favourites and viewing history are saved on this device.")
                     }
                     item {
                         Text(
@@ -849,7 +874,9 @@ private fun ContinueWatching(channels: List<Channel>, wide: Boolean, onOpen: (Ch
                 ) {
                     Text("▶", color = Gold, fontSize = 29.sp)
                 }
-                Text(channel.name, color = White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 12.dp))
+                Text(channel.name, color = White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.padding(start = 12.dp, top = 10.dp))
+                Text("${countryFlag(channel.country)}  ${channel.country ?: "International"}", color = Muted, fontSize = 10.sp,
+                    modifier = Modifier.padding(start = 12.dp, bottom = 12.dp))
             }
         }
     }
@@ -881,40 +908,39 @@ private fun ChannelCard(
     onPlay: () -> Unit
 ) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(Panel)
-            .padding(if (wide) 19.dp else 14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+            .background(Brush.linearGradient(listOf(PanelLight.copy(alpha = .96f), Panel, Color(0xFF0D1C30))))
+            .clickable { onPlay() }.focusable()
+            .padding(if (wide) 20.dp else 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            Modifier.weight(1f).clickable { onPlay() }.focusable(),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            Modifier.size(if (wide) 76.dp else 66.dp).clip(RoundedCornerShape(18.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF34465A), Color(0xFF17283D)))),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                Modifier.size(if (wide) 64.dp else 54.dp).clip(RoundedCornerShape(15.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF34465A), Color(0xFF202F43)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("▶", color = Gold, fontSize = 22.sp)
-                if (isPlayableHttpUrl(channel.logoUrl)) {
-                    AsyncImage(model = channel.logoUrl, contentDescription = "${channel.name} official logo",
-                        modifier = Modifier.fillMaxSize().padding(4.dp).clip(RoundedCornerShape(11.dp)), contentScale = ContentScale.Fit)
-                }
-            }
-            Column(Modifier.weight(1f).padding(horizontal = 13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(channel.name, color = White, fontSize = if (wide) 17.sp else 15.sp, fontWeight = FontWeight.Bold)
-                Text(channel.description, color = Muted, fontSize = if (wide) 12.sp else 10.sp, lineHeight = 15.sp)
-                val metadata = listOfNotNull(
-                    channel.sourceName?.takeIf { it.isNotBlank() },
-                    channel.country?.takeIf { it.isNotBlank() },
-                    channel.quality?.takeIf { it.isNotBlank() }
-                )
-                if (metadata.isNotEmpty()) {
-                    Text(metadata.joinToString(" • "), color = Muted, fontSize = 9.sp, lineHeight = 12.sp)
-                }
-                Text(channel.category.uppercase(), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text("▶", color = Gold, fontSize = 25.sp)
+            if (isPlayableHttpUrl(channel.logoUrl)) {
+                AsyncImage(model = channel.logoUrl, contentDescription = "${channel.name} logo",
+                    modifier = Modifier.fillMaxSize().padding(5.dp).clip(RoundedCornerShape(13.dp)), contentScale = ContentScale.Fit)
             }
         }
-        Text(if (favourite) "★" else "☆", color = Gold, fontSize = 24.sp, modifier = Modifier.clickable { onFavourite() }.focusable().padding(5.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(channel.name, color = White, fontSize = if (wide) 18.sp else 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(countryFlag(channel.country), fontSize = 16.sp)
+                Text(channel.country?.takeIf { it.isNotBlank() } ?: "International", color = Muted, fontSize = 11.sp, maxLines = 1)
+                channel.quality?.takeIf { it.isNotBlank() }?.let { quality ->
+                    Surface(color = Gold.copy(alpha = .14f), shape = RoundedCornerShape(6.dp)) {
+                        Text(quality.uppercase(), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                    }
+                }
+            }
+            Text(channel.category.uppercase(), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+        }
+        Text(if (favourite) "★" else "☆", color = Gold, fontSize = 25.sp,
+            modifier = Modifier.clickable { onFavourite() }.focusable().padding(5.dp))
     }
 }
 
@@ -984,11 +1010,13 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                 Text("NOW PLAYING", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp)
                 Text(channel.name, color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (compact) "EXPAND" else "MINI", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { compact = !compact }.focusable().padding(8.dp))
-                Text("CLOSE  ✕", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { onBack() }.focusable().padding(8.dp))
+            if (!wide) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (compact) "EXPAND" else "MINI", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { compact = !compact }.focusable().padding(8.dp))
+                    Text("CLOSE  ✕", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { onBack() }.focusable().padding(8.dp))
+                }
             }
         }
         if (player != null) {
