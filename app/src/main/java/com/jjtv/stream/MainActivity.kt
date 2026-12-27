@@ -494,8 +494,16 @@ fun JJTVApp() {
             .putBoolean("playback_hints", showPlaybackHints).apply()
     }
 
+    val activeCategory = when (selected) {
+        "Movies" -> "Movies"
+        "Sports" -> "Sports"
+        "News" -> "News"
+        "Music" -> "Music"
+        else -> category
+    }
     val matching = channels.filter {
-        (category == "All" || it.category == category) &&
+        (activeCategory == "All" || it.category.equals(activeCategory, ignoreCase = true) ||
+            (activeCategory == "Sports" && it.category.equals("Football", ignoreCase = true))) &&
             (query.isBlank() || it.name.contains(query, ignoreCase = true) ||
                 it.category.contains(query, ignoreCase = true))
     }
@@ -532,7 +540,14 @@ fun JJTVApp() {
                     else -> menuDialog = action
                 }
             })
-            NavigationBar(selected = selected, onSelect = { selected = it; query = ""; category = "All" }, wide = wide)
+            NavigationBar(selected = selected, onSelect = { tab ->
+                query = ""
+                when (tab) {
+                    "Guide" -> showGuide = true
+                    "Movies", "Sports", "News", "Music" -> { selected = tab; category = tab }
+                    else -> { selected = tab; category = "All" }
+                }
+            }, wide = wide)
             // Search stays pinned while the channel catalogue scrolls underneath.
             SearchBox(query = query, onQuery = { query = it }, onVoice = { startVoiceSearch() })
             // Keep the live player docked above the scrolling channel list.
@@ -568,12 +583,24 @@ fun JJTVApp() {
                     } else {
                         item {
                             Text(
-                                if (selected == "Live TV") "LIVE TELEVISION" else "YOUR FAVOURITES",
+                                when (selected) {
+                                    "Live TV" -> "LIVE TELEVISION"
+                                    "Favourites" -> "YOUR FAVOURITES"
+                                    else -> "EXPLORE $selected"
+                                },
                                 color = Gold, fontSize = 12.sp, letterSpacing = 2.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                if (selected == "Live TV") "Find something live." else "Your personal lineup.",
+                                when (selected) {
+                                    "Live TV" -> "Find something live."
+                                    "Favourites" -> "Your personal lineup."
+                                    "Movies" -> "Discover movies and cinema channels."
+                                    "Sports" -> "Follow the action across sports."
+                                    "News" -> "Stay connected to the world."
+                                    "Music" -> "Music from Africa and beyond."
+                                    else -> "Your personal entertainment lineup."
+                                },
                                 color = White, fontSize = if (wide) 32.sp else 27.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -769,29 +796,34 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit) {
 
 @Composable
 private fun NavigationBar(selected: String, onSelect: (String) -> Unit, wide: Boolean) {
-    val tabs = listOf("Home", "Live TV", "Favourites")
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = if (wide) 26.dp else 14.dp, vertical = 4.dp),
+    val tabs = listOf("Home", "Live TV", "Movies", "Sports", "News", "Music", "Favourites")
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = if (wide) 26.dp else 14.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        tabs.forEach { tab ->
+        items(tabs) { tab ->
             val active = selected == tab
             Surface(
-                color = if (active) Gold else Color.Transparent,
+                color = if (active) Gold else Panel.copy(alpha = .42f),
                 contentColor = if (active) Navy else White,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.clip(RoundedCornerShape(16.dp))
                     .clickable { onSelect(tab) }.focusable()
             ) {
                 Text(
                     text = when (tab) {
-                        "Home" -> "⌂   Home"
-                        "Live TV" -> "◉   Live TV"
-                        else -> "☆   Favourites"
+                        "Home" -> "⌂  Home"
+                        "Live TV" -> "◉  Live TV"
+                        "Movies" -> "▣  Movies"
+                        "Sports" -> "🏆  Sports"
+                        "News" -> "▤  News"
+                        "Music" -> "♫  Music"
+                        else -> "☆  Favourites"
                     },
-                    modifier = Modifier.padding(vertical = if (wide) 15.dp else 13.dp),
+                    modifier = Modifier.padding(horizontal = if (wide) 20.dp else 15.dp, vertical = if (wide) 15.dp else 13.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    fontSize = if (wide) 15.sp else 13.sp, fontWeight = FontWeight.Bold
+                    fontSize = if (wide) 14.sp else 12.sp, fontWeight = FontWeight.Bold
                 )
             }
         }
@@ -1400,16 +1432,55 @@ private fun ProgrammeGuideDialog(
     var start by remember { mutableStateOf("") }
     var end by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    var guideMode by remember { mutableStateOf("Modern") }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Panel,
         titleContentColor = Gold,
         textContentColor = White,
-        title = { Text("PROGRAMME GUIDE") },
+        title = { Text("JJTV PROGRAMME GUIDE") },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text("Local schedule editor. Add listings supplied by your authorised broadcaster or EPG provider.", color = Muted, fontSize = 11.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Modern", "Classic grid").forEach { mode ->
+                        FilterChip(selected = guideMode == mode, onClick = { guideMode = mode },
+                            label = { Text(mode, fontWeight = FontWeight.Bold) })
+                    }
+                }
+                if (guideMode == "Classic grid") {
+                    Text("SATELLITE-STYLE TV GUIDE", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+                    Row(Modifier.fillMaxWidth().background(PanelLight, RoundedCornerShape(8.dp)).padding(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("CHANNEL", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("NOW / NEXT", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    channels.forEachIndexed { index, item ->
+                        val listing = programmes.firstOrNull { it.channelName == item.name }
+                        Row(Modifier.fillMaxWidth().background(if (index % 2 == 0) Panel.copy(alpha = .75f) else Color.Transparent,
+                            RoundedCornerShape(8.dp)).padding(9.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(String.format("%03d", index + 1), color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(34.dp))
+                            Text(item.name, color = White, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(listing?.title ?: "Schedule unavailable", color = if (listing == null) Muted else White, fontSize = 10.sp, maxLines = 1)
+                                if (listing != null) Text(listing.start + "–" + listing.end, color = Gold, fontSize = 9.sp)
+                            }
+                        }
+                    }
+                    Text("Programme listings appear when schedule data is supplied by an authorised EPG provider or entered below.", color = Muted, fontSize = 10.sp)
+                } else {
+                    Text("MODERN PROGRAMME GUIDE", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
+                    Text("Browse programme listings by channel. Add schedules from your authorised EPG provider.", color = Muted, fontSize = 11.sp)
+                    programmes.sortedBy { it.start }.forEach { item ->
+                        Column(Modifier.fillMaxWidth().background(PanelLight, RoundedCornerShape(10.dp)).padding(10.dp)) {
+                            Text(item.title, color = White, fontWeight = FontWeight.Bold)
+                            Text(item.channelName + " • " + item.start + "–" + item.end, color = Gold, fontSize = 11.sp)
+                            TextButton(onClick = { onSave(programmes - item) }) { Text("REMOVE", color = Color(0xFFFF7777)) }
+                        }
+                    }
+                }
                 programmes.sortedBy { it.start }.forEach { item ->
                     Column(Modifier.fillMaxWidth().background(PanelLight, RoundedCornerShape(10.dp)).padding(10.dp)) {
                         Text(item.title, color = White, fontWeight = FontWeight.Bold)
