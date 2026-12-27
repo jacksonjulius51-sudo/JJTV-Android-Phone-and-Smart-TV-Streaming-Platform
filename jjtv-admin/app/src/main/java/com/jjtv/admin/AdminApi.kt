@@ -7,6 +7,16 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 data class AdminSession(val token: String, val email: String, val role: String, val expiresAt: Long)
+data class SubscriptionPlan(
+    val id: Long, val code: String, val name: String, val description: String?,
+    val amount: Long, val currency: String, val intervalUnit: String,
+    val intervalCount: Int, val isActive: Boolean, val providerPlanId: String?
+)
+data class AdminSubscription(
+    val id: Long, val customerEmail: String, val status: String,
+    val startsAt: Long?, val expiresAt: Long?, val planName: String,
+    val amount: Long, val currency: String
+)
 data class AdminChannel(
     val id: Long, val name: String, val category: String, val streamUrl: String,
     val logoUrl: String?, val language: String?, val country: String?, val isActive: Boolean
@@ -85,6 +95,54 @@ object AdminApi {
     suspend fun setActive(token: String, id: Long, active: Boolean) {
         request("/api/admin/channels", "PATCH", token,
             JSONObject().put("id", id).put("isActive", active))
+    }
+
+
+    suspend fun subscriptionPlans(token: String): List<SubscriptionPlan> {
+        val rows = request("/api/admin/subscription-plans", token = token).getJSONArray("plans")
+        return (0 until rows.length()).map { i ->
+            val item = rows.getJSONObject(i)
+            SubscriptionPlan(
+                id=item.getLong("id"), code=item.getString("code"), name=item.getString("name"),
+                description=item.optString("description").takeIf { it.isNotBlank() && it != "null" },
+                amount=item.getLong("amount"), currency=item.optString("currency","TZS"),
+                intervalUnit=item.optString("intervalUnit","month"), intervalCount=item.optInt("intervalCount",1),
+                isActive=item.optInt("isActive") == 1 || item.optBoolean("isActive"),
+                providerPlanId=item.optString("providerPlanId").takeIf { it.isNotBlank() && it != "null" }
+            )
+        }
+    }
+
+    suspend fun createSubscriptionPlan(
+        token: String, code: String, name: String, amount: Long,
+        intervalUnit: String, intervalCount: Int, providerPlanId: String?
+    ) {
+        request("/api/admin/subscription-plans", "POST", token, JSONObject()
+            .put("code",code.trim().lowercase()).put("name",name.trim())
+            .put("amount",amount).put("currency","TZS")
+            .put("intervalUnit",intervalUnit).put("intervalCount",intervalCount)
+            .put("providerPlanId",providerPlanId?.trim().orEmpty()).put("isActive",true))
+    }
+
+    suspend fun subscriptions(token: String): List<AdminSubscription> {
+        val rows=request("/api/admin/subscriptions",token=token).getJSONArray("subscriptions")
+        return (0 until rows.length()).map { i ->
+            val item=rows.getJSONObject(i)
+            AdminSubscription(
+                id=item.getLong("id"),customerEmail=item.getString("customerEmail"),
+                status=item.getString("status"),
+                startsAt=if(item.isNull("startsAt")) null else item.optLong("startsAt"),
+                expiresAt=if(item.isNull("expiresAt")) null else item.optLong("expiresAt"),
+                planName=item.getString("planName"),amount=item.getLong("amount"),
+                currency=item.optString("currency","TZS")
+            )
+        }
+    }
+
+    suspend fun updateSubscription(token: String, id: Long, status: String, extendDays: Int = 0) {
+        val body=JSONObject().put("id",id).put("status",status)
+        if(extendDays>0) body.put("extendDays",extendDays)
+        request("/api/admin/subscriptions","PATCH",token,body)
     }
 
     suspend fun logout(token: String) {
