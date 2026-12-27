@@ -201,9 +201,13 @@ export default {
         const payment = await env.DB.prepare(
           "SELECT id, plan_id AS planId, customer_ref AS customerRef, customer_email AS customerEmail, amount_minor AS amount, currency, status FROM payment_transactions WHERE tx_ref=?"
         ).bind(txRef).first<{id:number;planId:number;customerRef:string;customerEmail:string;amount:number;currency:string;status:string}>();
-        if (!payment || payment.status === "successful" ||
-            Math.round(Number(tx.amount) * (["USD","EUR"].includes(payment.currency) ? 100 : 1)) < payment.amount || tx.currency !== payment.currency ||
-            (tx.customer?.email && tx.customer.email.toLowerCase() !== payment.customerEmail.toLowerCase())) {
+        if (!payment || payment.status !== "pending" ||
+            !Number.isFinite(Number(tx.amount)) ||
+            Math.round(Number(tx.amount) * (["USD","EUR"].includes(payment.currency) ? 100 : 1)) !== payment.amount ||
+            tx.currency !== payment.currency ||
+            !tx.customer?.email ||
+            tx.customer.email.toLowerCase() !== payment.customerEmail.toLowerCase() ||
+            String(tx.id ?? "") !== String(transactionId)) {
           return json({ received: true, verified: false }, 200, origin);
         }
         const plan = await env.DB.prepare(
@@ -227,7 +231,7 @@ export default {
           subscriptionId = created?.id;
         }
         await env.DB.prepare(
-          "UPDATE payment_transactions SET subscription_id=?,status='successful',provider_transaction_id=?,verified_at=?,raw_verified_payload=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
+          "UPDATE payment_transactions SET subscription_id=?,status='successful',provider_transaction_id=?,verified_at=?,raw_verified_payload=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'"
         ).bind(subscriptionId ?? null, String(tx.id ?? transactionId), now, JSON.stringify(tx), payment.id).run();
         await env.DB.prepare(
           "INSERT OR IGNORE INTO payment_webhook_events (provider,event_key,event_type,payload_hash,processed_at) VALUES ('flutterwave',?,?,?,?)"
