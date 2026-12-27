@@ -1,0 +1,63 @@
+name: JJTV Admin Android Build
+
+on:
+  push:
+    branches:
+      - feature/jjtv-admin-phase1-foundation
+    paths:
+      - "jjtv-admin/**"
+      - ".github/workflows/jjtv-admin-android.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "jjtv-admin/**"
+      - ".github/workflows/jjtv-admin-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jjtv-admin-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-admin:
+    name: Build JJTV Admin (isolated)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Verify Admin project files
+        run: |
+          test -f jjtv-admin/settings.gradle.kts
+          test -f jjtv-admin/build.gradle.kts
+          test -f jjtv-admin/app/build.gradle.kts
+          test -f jjtv-admin/app/src/main/AndroidManifest.xml
+
+      - name: Assemble Admin debug APK and run unit tests
+        run: gradle -p jjtv-admin :app:assembleDebug :app:testDebugUnitTest
+
+      - name: Upload Admin debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jjtv-admin-debug
+          path: jjtv-admin/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
