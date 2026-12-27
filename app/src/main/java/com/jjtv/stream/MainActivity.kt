@@ -1338,6 +1338,7 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     var retryAttempt by remember(streamUrl) { mutableIntStateOf(0) }
     var isRecovering by remember(streamUrl) { mutableStateOf(false) }
     var selectedQuality by remember(quality) { mutableStateOf(quality) }
+    var pipPlayerView by remember { mutableStateOf<PlayerView?>(null) }
     val maxAutomaticRetries = 3
 
     val player = remember(streamUrl) {
@@ -1376,6 +1377,37 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         onDispose {
             player.removeListener(listener)
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    fun buildPlayerPipParams(): android.app.PictureInPictureParams {
+        val builder = android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+        val visibleVideoRect = android.graphics.Rect()
+        pipPlayerView?.let { view ->
+            if (view.isAttachedToWindow && view.getGlobalVisibleRect(visibleVideoRect)) {
+                builder.setSourceRectHint(visibleVideoRect)
+            }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(player?.isPlaying == true)
+        }
+        return builder.build()
+    }
+
+    fun enterPlayerPictureInPicture() {
+        if (activity == null || player == null) {
+            playbackError = "PiP needs an active video player."
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            try {
+                activity.enterPictureInPictureMode(buildPlayerPipParams())
+            } catch (error: Exception) {
+                playbackError = "Picture-in-Picture unavailable: ${error.message.orEmpty()}"
+            }
+        } else {
+            playbackError = "Picture-in-Picture requires Android 8.0 or later."
         }
     }
 
@@ -1495,10 +1527,17 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                         controllerAutoShow = true
                         controllerHideOnTouch = true
                         setShowSubtitleButton(true)
+                        pipPlayerView = this
                     }
                 },
-                update = { view -> if (view.player !== player) view.player = player },
-                onRelease = { view -> view.player = null },
+                update = { view ->
+                    if (view.player !== player) view.player = player
+                    pipPlayerView = view
+                },
+                onRelease = { view ->
+                    if (pipPlayerView === view) pipPlayerView = null
+                    view.player = null
+                },
                 modifier = modifier
             )
         }
@@ -1521,17 +1560,7 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                     modifier = Modifier.clickable { fullScreen = true }.focusable().padding(8.dp))
                 Text("PiP", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable {
-                        val activity = context.findActivity()
-                        if (activity != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                            try {
-                                activity.enterPictureInPictureMode(
-                                    android.app.PictureInPictureParams.Builder()
-                                        .setAspectRatio(Rational(16, 9)).build()
-                                )
-                            } catch (error: Exception) {
-                                playbackError = "Picture-in-Picture unavailable: ${error.message.orEmpty()}"
-                            }
-                        } else playbackError = "Picture-in-Picture is not supported on this device."
+                        enterPlayerPictureInPicture()
                     }.focusable().padding(8.dp))
                 Text("CLOSE ✕", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clickable { onBack() }.focusable().padding(8.dp))
@@ -1597,11 +1626,8 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                     Slider(value = volume, onValueChange = { volume = it; player.volume = it }, modifier = Modifier.weight(1f))
                     Text("PiP", color = Gold, fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable {
-                            val activity = context.findActivity()
-                            if (activity != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                                activity.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
-                                fullScreen = false
-                            }
+                            enterPlayerPictureInPicture()
+                            fullScreen = false
                         }.padding(8.dp))
                 }
             }
