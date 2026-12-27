@@ -3,6 +3,10 @@ package com.jjtv.stream
 import android.os.Bundle
 import android.content.Intent
 import android.speech.RecognizerIntent
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.util.Rational
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -39,10 +43,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.TrackSelectionDialogBuilder
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 // JJTV official brand palette: royal blue + luxury gold.
 private val Blue = Color(0xFF062B5B)
@@ -1160,15 +1168,25 @@ private fun ChannelCard(
     }
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
     val recoveryScope = rememberCoroutineScope()
     var compact by remember { mutableStateOf(false) }
+    var fullScreen by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var volume by remember { mutableFloatStateOf(1f) }
     var playbackError by remember(streamUrl) { mutableStateOf<String?>(null) }
     var retryAttempt by remember(streamUrl) { mutableIntStateOf(0) }
     var isRecovering by remember(streamUrl) { mutableStateOf(false) }
+    var selectedQuality by remember(quality) { mutableStateOf(quality) }
     val maxAutomaticRetries = 3
 
     val player = remember(streamUrl) {
@@ -1189,8 +1207,6 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         playbackError = "Reconnecting to live broadcast…"
         recoveryScope.launch {
             try {
-                // Live playlists can expire their old segment window. Always rejoin
-                // at the current live edge instead of retrying the stale position.
                 player.seekToDefaultPosition()
                 player.prepare()
                 player.playWhenReady = true
@@ -1198,6 +1214,30 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                 isRecovering = false
                 playbackError = "Retry failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}"
             }
+        }
+    }
+
+    fun applyQuality(value: String) {
+        if (player == null) return
+        selectedQuality = value
+        val parameters = player.trackSelectionParameters.buildUpon()
+        when (value) {
+            "Data saver" -> parameters.setMaxVideoSize(854, 480).setMaxVideoBitrate(1_000_000)
+            "High quality" -> parameters.setMaxVideoSize(1920, 1080)
+            else -> parameters.clearVideoSizeConstraints().clearViewportSizeConstraints()
+        }
+        player.trackSelectionParameters = parameters.build()
+    }
+
+    fun openTrackDialog(trackType: Int, title: String) {
+        if (player == null) return
+        try {
+            TrackSelectionDialogBuilder(context, title, player, trackType)
+                .setShowDisableOption(true)
+                .build()
+                .show()
+        } catch (error: Exception) {
+            playbackError = "$title settings unavailable: ${error.message.orEmpty()}"
         }
     }
 
@@ -1215,9 +1255,6 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                         "Stream interrupted. Reconnecting… ($attempt/$maxAutomaticRetries)"
                     }
                     recoveryScope.launch {
-                        // Behind-live-window is a timeline problem: re-prepare at
-                        // the live edge immediately. Other source/network errors get
-                        // bounded backoff before the same channel is retried.
                         if (error.errorCode != androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                             delay((attempt * 1500L).coerceAtMost(4500L))
                         }
@@ -1254,12 +1291,7 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     LaunchedEffect(player, streamUrl, quality, autoplay) {
         if (player != null && streamUrl != null) {
             try {
-                val parameters = player.trackSelectionParameters.buildUpon()
-                when (quality) {
-                    "Data saver" -> parameters.setMaxVideoSize(854, 480).setMaxVideoBitrate(1_000_000)
-                    "High quality" -> parameters.setMaxVideoSize(1920, 1080)
-                }
-                player.trackSelectionParameters = parameters.build()
+                applyQuality(quality)
                 player.setMediaItem(MediaItem.fromUri(streamUrl))
                 player.prepare()
                 player.playWhenReady = autoplay
@@ -1269,70 +1301,144 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = if (wide) 34.dp else 20.dp)
-            .padding(top = 8.dp, bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("NOW PLAYING", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp)
-                Text(channel.name, color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    @Composable
+    fun VideoSurface(modifier: Modifier) {
+        if (player == null) {
+            Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+                Text("STREAM NOT CONFIGURED", color = Gold, fontWeight = FontWeight.Bold)
             }
-            if (!wide) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (compact) "EXPAND" else "MINI", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { compact = !compact }.focusable().padding(8.dp))
-                    Text("CLOSE  ✕", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { onBack() }.focusable().padding(8.dp))
-                }
-            }
-        }
-        if (player != null) {
+        } else {
             AndroidView(
                 factory = { viewContext ->
                     PlayerView(viewContext).apply {
                         this.player = player
                         useController = true
                         controllerAutoShow = true
+                        controllerHideOnTouch = true
+                        setShowSubtitleButton(true)
                     }
                 },
                 update = { view -> if (view.player !== player) view.player = player },
                 onRelease = { view -> view.player = null },
-                modifier = Modifier.fillMaxWidth().height(if (compact) 64.dp else if (wide) 250.dp else 190.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                modifier = modifier
             )
-        } else {
-            Box(
-                Modifier.fillMaxWidth().height(if (compact) 64.dp else if (wide) 250.dp else 190.dp)
-                    .clip(RoundedCornerShape(18.dp)).background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("▶", color = Gold, fontSize = 34.sp)
-                    Text(if (streamUrl == null) "STREAM NOT CONFIGURED" else "PLAYER UNAVAILABLE",
-                        color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 1.5.sp)
-                    if (showHints) Text(playbackError ?: "This channel needs a valid stream URL.", color = Muted, fontSize = 11.sp)
+        }
+    }
+
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = if (wide) 34.dp else 20.dp)
+            .padding(top = 8.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("NOW PLAYING", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.6.sp)
+                Text(channel.name, color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (compact) "EXPAND" else "MINI", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { compact = !compact }.focusable().padding(8.dp))
+                Text("FULL", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { fullScreen = true }.focusable().padding(8.dp))
+                Text("PiP", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable {
+                        val activity = context.findActivity()
+                        if (activity != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            try {
+                                activity.enterPictureInPictureMode(
+                                    android.app.PictureInPictureParams.Builder()
+                                        .setAspectRatio(Rational(16, 9)).build()
+                                )
+                            } catch (error: Exception) {
+                                playbackError = "Picture-in-Picture unavailable: ${error.message.orEmpty()}"
+                            }
+                        } else playbackError = "Picture-in-Picture is not supported on this device."
+                    }.focusable().padding(8.dp))
+                Text("CLOSE ✕", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { onBack() }.focusable().padding(8.dp))
+            }
+        }
+        if (!fullScreen) {
+            VideoSurface(Modifier.fillMaxWidth().height(if (compact) 64.dp else if (wide) 250.dp else 190.dp)
+                .clip(RoundedCornerShape(18.dp)))
+            if (player != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (player.isPlaying) "PAUSE" else "PLAY", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { if (player.isPlaying) player.pause() else player.play() }.padding(6.dp))
+                    Text("VOL", color = Muted, fontSize = 10.sp)
+                    Slider(value = volume, onValueChange = { volume = it; player.volume = it },
+                        modifier = Modifier.weight(1f), valueRange = 0f..1f)
+                    Text("SETTINGS", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { showSettings = true }.padding(6.dp))
                 }
             }
         }
         if (isRecovering && showHints) {
-            Text("JJTV is trying to restore the live broadcast. Your selected channel will not be changed.",
-                color = Gold, fontSize = 11.sp)
+            Text("JJTV is trying to restore the live broadcast. Your selected channel will not be changed.", color = Gold, fontSize = 11.sp)
         }
         if (playbackError != null && showHints && !isRecovering) {
-            Text("Playback issue: $playbackError",
-                color = Color(0xFFFFB4A9), fontSize = 11.sp)
+            Text("Playback issue: $playbackError", color = Color(0xFFFFB4A9), fontSize = 11.sp)
             if (player != null && streamUrl != null) {
                 TextButton(onClick = { retryCurrentStream(resetAttempts = true) }) {
                     Text("RETRY THIS CHANNEL", color = Gold, fontWeight = FontWeight.Bold)
                 }
             }
         }
+    }
+
+    if (fullScreen && player != null) {
+        Dialog(onDismissRequest = { fullScreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                VideoSurface(Modifier.fillMaxSize())
+                Row(Modifier.align(Alignment.TopEnd).padding(18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("SETTINGS", color = Gold, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { showSettings = true }.padding(8.dp))
+                    Text("EXIT FULL SCREEN ✕", color = Gold, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { fullScreen = false }.padding(8.dp))
+                }
+                Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = .65f)).padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (player.isPlaying) "PAUSE" else "PLAY", color = Gold, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { if (player.isPlaying) player.pause() else player.play() }.padding(8.dp))
+                    Text("VOL", color = White, fontSize = 11.sp)
+                    Slider(value = volume, onValueChange = { volume = it; player.volume = it }, modifier = Modifier.weight(1f))
+                    Text("PiP", color = Gold, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            val activity = context.findActivity()
+                            if (activity != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                activity.enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+                                fullScreen = false
+                            }
+                        }.padding(8.dp))
+                }
+            }
+        }
+    }
+
+    if (showSettings && player != null) {
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            containerColor = Panel,
+            title = { Text("PLAYER SETTINGS", color = Gold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Video quality", color = White, fontWeight = FontWeight.Bold)
+                    listOf("Auto", "Data saver", "High quality").forEach { option ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = selectedQuality == option, onClick = { applyQuality(option) })
+                            Text(option, color = White, modifier = Modifier.clickable { applyQuality(option) })
+                        }
+                    }
+                    TextButton(onClick = { showSettings = false; openTrackDialog(C.TRACK_TYPE_AUDIO, "Audio tracks") }) {
+                        Text("AUDIO TRACKS", color = Gold)
+                    }
+                    TextButton(onClick = { showSettings = false; openTrackDialog(C.TRACK_TYPE_TEXT, "Subtitles") }) {
+                        Text("SUBTITLES", color = Gold)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSettings = false }) { Text("DONE", color = Gold) } }
+        )
     }
 }
 
