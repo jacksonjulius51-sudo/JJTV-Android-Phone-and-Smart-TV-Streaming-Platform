@@ -41,16 +41,16 @@ function channelKey(value: string): string {
 }
 
 function isTanzaniaChannel(name: string, country: string, source: string): boolean {
-  const identity = `${name} ${country} ${source}`.toLowerCase();
-  return /\\b(tz|tza|tanzania|united republic of tanzania)\\b/.test(identity) ||
-    /\\b(tbc\\s*[12]?|itv\\s*tanzania|azam\\s*tv|clouds\\s*tv|wasafi\\s*tv|star\\s*tv\\s*tanzania|mwananchi\\s*tv|dodoma\\s*tv)\\b/.test(identity) ||
-    /\\/(countries|channels)\\/tz\\.m3u/i.test(source);
+  const identity = (name + " " + country + " " + source).toLowerCase();
+  return /\b(tz|tza|tanzania|united republic of tanzania)\b/.test(identity) ||
+    /\b(tbc\s*[12]?|itv\s*tanzania|azam\s*tv|clouds\s*tv|wasafi\s*tv|star\s*tv\s*tanzania|mwananchi\s*tv|dodoma\s*tv)\b/.test(identity) ||
+    /\/(countries|channels)\/tz\.m3u/i.test(source);
 }
 
 function parsePlaylist(text: string, sourceUrl: string) {
   const result: Array<Record<string, unknown>> = [];
   let meta = "";
-  for (const raw of text.split(/\\r?\\n/)) {
+  for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (line.startsWith("#EXTINF")) {
       meta = line;
@@ -60,25 +60,25 @@ function parsePlaylist(text: string, sourceUrl: string) {
     let stream: URL;
     try { stream = new URL(line, sourceUrl); } catch { meta = ""; continue; }
     if (!["http:", "https:"].includes(stream.protocol) ||
-        /(^|\\.)((youtube\\.com)|(youtu\\.be)|(youtube-nocookie\\.com))$/i.test(stream.hostname)) {
+        /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(stream.hostname)) {
       meta = "";
       continue;
     }
     const name = meta.substring(meta.lastIndexOf(",") + 1).trim();
     const attrs = Object.fromEntries(
-      [...meta.matchAll(/([\\w-]+)=\"([^\"]*)\"/g)].map(match => [match[1].toLowerCase(), match[2]])
+      [...meta.matchAll(/([\w-]+)="([^"]*)"/g)].map(match => [match[1].toLowerCase(), match[2]])
     );
     const country = String(attrs["tvg-country"] || "");
     if (name && !isTanzaniaChannel(name, country, sourceUrl)) {
       result.push({
-        name: name.replace(/\\s*\\((4K|2160P|1080P|720P|480P|HD|SD)\\)\\s*$/i, "").trim(),
+        name: name.replace(/\s*\((4K|2160P|1080P|720P|480P|HD|SD)\)\s*$/i, "").trim(),
         category: String(attrs["group-title"] || "General"),
         streamUrl: stream.toString(),
         logoUrl: String(attrs["tvg-logo"] || ""),
         country,
         sourceName: "IPTV-org public playlist",
         sourceUrl,
-        quality: (name.match(/\\b(4K|2160P|1080P|720P|480P|HD|SD)\\b/i)?.[0] || ""),
+        quality: (name.match(/\b(4K|2160P|1080P|720P|480P|HD|SD)\b/i)?.[0] || ""),
         channelId: String(attrs["tvg-id"] || ""),
         alternateStreamUrls: [],
       });
@@ -101,7 +101,7 @@ async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown
       headers: { "user-agent": "JJTV-API/1.0", "accept": "audio/x-mpegurl, application/vnd.apple.mpegurl, */*" },
       cf: { cacheTtl: 300, cacheEverything: true },
     });
-    if (!response.ok) throw new Error(`Playlist HTTP ${response.status}`);
+    if (!response.ok) throw new Error("Playlist HTTP " + response.status);
     return parsePlaylist(await response.text(), source);
   }));
   const channels = new Map<string, Record<string, unknown>>();
@@ -121,7 +121,7 @@ async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown
             ...((previous.alternateStreamUrls as string[]) || []),
             String(channel.streamUrl || ""),
             ...((channel.alternateStreamUrls as string[]) || []),
-          ].filter(url => url && url !== previous.streamUrl))];
+          ].filter(streamUrl => streamUrl && streamUrl !== previous.streamUrl))];
           previous.alternateStreamUrls = backups;
         }
       }
