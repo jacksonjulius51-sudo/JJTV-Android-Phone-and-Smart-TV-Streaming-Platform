@@ -5,7 +5,8 @@ CREATE TABLE IF NOT EXISTS channels (
   stream_url TEXT NOT NULL,
   logo_url TEXT,
   language TEXT,
-  is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+  country TEXT,
+  is_active INTEGER NOT NULL DEFAULT 0 CHECK (is_active IN (0, 1)),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -39,3 +40,14 @@ CREATE TABLE IF NOT EXISTS programmes (
 
 CREATE INDEX IF NOT EXISTS idx_programmes_channel_start
   ON programmes (channel_id, starts_at);
+
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  action TEXT NOT NULL,
+  channel_id INTEGER,
+  details TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created
+  ON admin_audit_log (created_at DESC);
