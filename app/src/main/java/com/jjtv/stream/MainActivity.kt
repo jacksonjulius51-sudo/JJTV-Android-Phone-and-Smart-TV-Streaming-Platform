@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Rational
@@ -1225,7 +1226,36 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     val recoveryScope = rememberCoroutineScope()
     var compact by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
+    var manualLandscape by remember { mutableStateOf<Boolean?>(null) }
+    var rotationLocked by remember { mutableStateOf(false) }
+    val activity = remember(context) { context.findActivity() }
+    val isTelevision = remember(context) {
+        context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+    }
+    val currentOrientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
     var showSettings by remember { mutableStateOf(false) }
+
+    // Keep the player composable alive while the activity changes orientation.
+    // Only the activity's requested orientation changes; the ExoPlayer instance is not recreated.
+    LaunchedEffect(fullScreen, manualLandscape, rotationLocked, isTelevision) {
+        if (!isTelevision && activity != null) {
+            activity.requestedOrientation = when {
+                rotationLocked -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                manualLandscape != null -> if (manualLandscape == true)
+                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                fullScreen -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+    }
+    DisposableEffect(activity, isTelevision) {
+        val previousOrientation = activity?.requestedOrientation
+        onDispose {
+            if (!isTelevision && activity != null && previousOrientation != null) {
+                activity.requestedOrientation = previousOrientation
+            }
+        }
+    }
     var volume by remember { mutableFloatStateOf(1f) }
     var playbackError by remember(streamUrl) { mutableStateOf<String?>(null) }
     var retryAttempt by remember(streamUrl) { mutableIntStateOf(0) }
@@ -1463,10 +1493,24 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 VideoSurface(Modifier.fillMaxSize())
                 Row(Modifier.align(Alignment.TopEnd).padding(18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!isTelevision) {
+                        Text(
+                            if (currentOrientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) "ROTATE ↻" else "ROTATE ↻",
+                            color = Gold, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                manualLandscape = currentOrientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                            }.padding(8.dp)
+                        )
+                        Text(
+                            if (rotationLocked) "UNLOCK 🔒" else "LOCK 🔓",
+                            color = Gold, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { rotationLocked = !rotationLocked }.padding(8.dp)
+                        )
+                    }
                     Text("SETTINGS", color = Gold, fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable { showSettings = true }.padding(8.dp))
                     Text("EXIT FULL SCREEN ✕", color = Gold, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { fullScreen = false }.padding(8.dp))
+                        modifier = Modifier.clickable { fullScreen = false; manualLandscape = null; rotationLocked = false }.padding(8.dp))
                 }
                 Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = .65f)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
