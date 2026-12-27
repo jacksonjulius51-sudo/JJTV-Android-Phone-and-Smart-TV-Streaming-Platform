@@ -245,7 +245,7 @@ private fun AdminDashboard(
                         }
                     }
                 }
-                AdminContent(selectedSection, token, Modifier.weight(1f))
+                AdminContent(selectedSection, token, role, Modifier.weight(1f))
             }
         }
     }
