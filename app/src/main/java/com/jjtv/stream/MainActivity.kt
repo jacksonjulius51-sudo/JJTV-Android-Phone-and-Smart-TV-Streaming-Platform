@@ -1328,6 +1328,7 @@ private fun ChannelCard(
     onFavourite: () -> Unit,
     onPlay: () -> Unit
 ) {
+    val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(PanelLight.copy(alpha = .96f), Panel, Color(0xFF08244A))))
@@ -1359,6 +1360,22 @@ private fun ChannelCard(
                 }
             }
             Text(channel.category.uppercase(), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            if (channel.name.contains("beIN", ignoreCase = true) && channel.name.contains("Sports", ignoreCase = true)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("US CONNECT ↗", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://connect.beinsports.com/us/")))
+                        }.focusable().padding(vertical = 5.dp))
+                    Text("CANADA CONNECT ↗", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://connect.beinsports.com/ca/")))
+                        }.focusable().padding(vertical = 5.dp))
+                    Text("XTRA ↗", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.beinsportsxtra.com/en/beinsportsxtra")))
+                        }.focusable().padding(vertical = 5.dp))
+                }
+            }
         }
         Text(if (favourite) "★" else "☆", color = Gold, fontSize = 25.sp,
             modifier = Modifier.clickable { onFavourite() }.focusable().padding(5.dp))
