@@ -6,6 +6,8 @@ import android.speech.RecognizerIntent
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -1155,8 +1157,13 @@ private fun ChannelCard(
 private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
+    val recoveryScope = rememberCoroutineScope()
     var compact by remember { mutableStateOf(false) }
     var playbackError by remember(streamUrl) { mutableStateOf<String?>(null) }
+    var retryAttempt by remember(streamUrl) { mutableIntStateOf(0) }
+    var isRecovering by remember(streamUrl) { mutableStateOf(false) }
+    val maxAutomaticRetries = 3
+
     val player = remember(streamUrl) {
         if (streamUrl == null) null else try {
             ExoPlayer.Builder(context.applicationContext)
@@ -1168,14 +1175,66 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
-    DisposableEffect(player) {
+    fun retryCurrentStream(resetAttempts: Boolean = false) {
+        if (player == null || streamUrl == null) return
+        if (resetAttempts) retryAttempt = 0
+        isRecovering = true
+        playbackError = "Reconnecting to live broadcast…"
+        recoveryScope.launch {
+            try {
+                // Live playlists can expire their old segment window. Always rejoin
+                // at the current live edge instead of retrying the stale position.
+                player.seekToDefaultPosition()
+                player.prepare()
+                player.playWhenReady = true
+            } catch (error: Throwable) {
+                isRecovering = false
+                playbackError = "Retry failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+            }
+        }
+    }
+
+    DisposableEffect(player, streamUrl) {
         if (player == null) return@DisposableEffect onDispose { }
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                playbackError = "${error.errorCodeName}: ${error.message.orEmpty()}"
+                if (retryAttempt < maxAutomaticRetries) {
+                    retryAttempt += 1
+                    val attempt = retryAttempt
+                    isRecovering = true
+                    playbackError = if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        "Live stream expired. Rejoining live broadcast… ($attempt/$maxAutomaticRetries)"
+                    } else {
+                        "Stream interrupted. Reconnecting… ($attempt/$maxAutomaticRetries)"
+                    }
+                    recoveryScope.launch {
+                        // Behind-live-window is a timeline problem: re-prepare at
+                        // the live edge immediately. Other source/network errors get
+                        // bounded backoff before the same channel is retried.
+                        if (error.errorCode != androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                            delay((attempt * 1500L).coerceAtMost(4500L))
+                        }
+                        try {
+                            player.seekToDefaultPosition()
+                            player.prepare()
+                            player.playWhenReady = true
+                        } catch (retryError: Throwable) {
+                            isRecovering = false
+                            playbackError = "Reconnect failed: ${retryError.javaClass.simpleName}: ${retryError.message.orEmpty()}"
+                        }
+                    }
+                } else {
+                    isRecovering = false
+                    playbackError = "${error.errorCodeName}: ${error.message.orEmpty()}"
+                }
             }
+
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == androidx.media3.common.Player.STATE_READY) playbackError = null
+                if (state == androidx.media3.common.Player.STATE_READY) {
+                    retryAttempt = 0
+                    isRecovering = false
+                    playbackError = null
+                }
             }
         }
         player.addListener(listener)
@@ -1254,9 +1313,18 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                 }
             }
         }
-        if (playbackError != null && showHints) {
-            Text("Playback issue: $playbackError. This stream may be offline or unsupported; try another channel.",
+        if (isRecovering && showHints) {
+            Text("JJTV is trying to restore the live broadcast. Your selected channel will not be changed.",
+                color = Gold, fontSize = 11.sp)
+        }
+        if (playbackError != null && showHints && !isRecovering) {
+            Text("Playback issue: $playbackError",
                 color = Color(0xFFFFB4A9), fontSize = 11.sp)
+            if (player != null && streamUrl != null) {
+                TextButton(onClick = { retryCurrentStream(resetAttempts = true) }) {
+                    Text("RETRY THIS CHANNEL", color = Gold, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }
