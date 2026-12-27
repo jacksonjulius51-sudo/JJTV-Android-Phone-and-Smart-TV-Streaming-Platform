@@ -1595,7 +1595,9 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                     hasVideo && hasAudio -> "Audio/video tracks available; waiting for selection"
                     else -> "Waiting for audio/video tracks…"
                 }
-                if (player.playbackState == androidx.media3.common.Player.STATE_READY && !hasVideo) {
+                // Do not treat an empty, not-yet-populated track list as an audio-only feed.
+                // A real audio-only stream must expose an audio track and no video track.
+                if (player.playbackState == androidx.media3.common.Player.STATE_READY && hasAudio && !hasVideo) {
                     player.pause()
                     if (failoverIndex + 1 < streamCandidates.size) {
                         failoverIndex += 1
@@ -1605,16 +1607,36 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                         currentStreamUrl = streamCandidates[failoverIndex]
                     } else {
                         isRecovering = false
-                        playbackError = "No video track detected. ${streamCandidates.size} configured feed(s) tried."
+                        playbackError = "Audio track found but no video track. ${streamCandidates.size} configured feed(s) tried."
                     }
                 }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == androidx.media3.common.Player.STATE_READY) {
+                    val readyTracks = player.currentTracks.groups
+                    val readyHasVideo = readyTracks.any { it.type == C.TRACK_TYPE_VIDEO }
+                    val readyHasAudio = readyTracks.any { it.type == C.TRACK_TYPE_AUDIO }
                     retryAttempt = 0
                     isRecovering = false
-                    if (player.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }) playbackError = null
+                    if (readyHasVideo) {
+                        playbackError = null
+                    } else if (readyHasAudio) {
+                        // Some sources publish track groups only when STATE_READY is reached.
+                        // Re-check here so audio-only feeds cannot remain stuck with sound/no picture.
+                        player.pause()
+                        if (failoverIndex + 1 < streamCandidates.size) {
+                            failoverIndex += 1
+                            retryAttempt = 0
+                            isRecovering = true
+                            playbackError = "Audio-only feed confirmed. Switching to video backup ${failoverIndex + 1}/${streamCandidates.size - 1}…"
+                            currentStreamUrl = streamCandidates[failoverIndex]
+                        } else {
+                            playbackError = "Audio track found but no video track. ${streamCandidates.size} configured feed(s) tried."
+                        }
+                    } else {
+                        trackStatus = "No audio/video tracks reported by this source yet."
+                    }
                 }
             }
         }
