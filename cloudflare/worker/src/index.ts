@@ -172,6 +172,11 @@ export default {
         }
 
         if (url.pathname === "/api/admin/channels") {
+          const canEdit = admin.role === "owner" || admin.role === "admin" || admin.role === "editor";
+          const canManageActivation = admin.role === "owner" || admin.role === "admin";
+          if (request.method !== "GET" && !canEdit) return json({ error: "Forbidden" }, 403, origin);
+          if ((request.method === "PATCH" || request.method === "DELETE") && !canManageActivation)
+            return json({ error: "Activation changes require admin or owner role" }, 403, origin);
           if (request.method === "GET") {
             const status = url.searchParams.get("status");
             const where = status === "active" ? "WHERE is_active = 1" : status === "inactive" ? "WHERE is_active = 0" : "";
