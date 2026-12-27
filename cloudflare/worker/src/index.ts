@@ -374,7 +374,7 @@ export default {
                 !Number.isSafeInteger(body.amount) || (body.amount ?? 0) < 0 ||
                 !["day","week","month","year"].includes(body.intervalUnit ?? "") ||
                 !Number.isSafeInteger(body.intervalCount) || (body.intervalCount ?? 0) < 1 || (body.intervalCount ?? 0) > 365 ||
-                (body.currency !== undefined && !/^[A-Z]{3}$/.test(body.currency))) {
+                (body.currency !== undefined && !["UGX","KES","TZS","USD","EUR"].includes(body.currency))) {
               return json({ error: "Invalid plan fields" }, 400, origin);
             }
             const result = await env.DB.prepare(
