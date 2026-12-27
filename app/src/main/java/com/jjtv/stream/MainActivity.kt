@@ -615,6 +615,8 @@ fun JJTVApp() {
     }
 
     fun openChannel(channel: Channel) {
+        // An explicit user choice always wins over delayed startup autoplay.
+        startupAutoplayHandled = true
         recentNames = (listOf(channel.name) + recentNames.filterNot { it == channel.name }).take(10)
         playCount += 1
         selected = "Live TV"
