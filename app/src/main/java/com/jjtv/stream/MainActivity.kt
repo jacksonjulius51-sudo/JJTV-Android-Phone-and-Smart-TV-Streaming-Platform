@@ -623,8 +623,35 @@ fun JJTVApp() {
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (selected == "Home") {
-                        item { SectionHeading("", "Popular Channels") }
-                        val popular = visible.take(6)
+                        item { SectionHeading("", "International Channels") }
+                        // Curated international home-screen lineup. Only catalogue
+                        // entries with real imported channel records are shown.
+                        val internationalPriority = listOf(
+                            "Al Jazeera",
+                            "beIN Sports English 2",
+                            "MBC MAX",
+                            "beIN Sports Extra 1",
+                            "CNN",
+                            "beIN Sports English 1",
+                            "BBC News",
+                            "BBC World News",
+                            "Sky News",
+                            "France 24",
+                            "DW",
+                            "CNBC",
+                            "Bloomberg",
+                            "beIN Sports USA",
+                            "beIN Sports Xtra 1"
+                        )
+                        val popular = visible
+                            .distinctBy { it.name.lowercase() }
+                            .sortedBy { channel ->
+                                val rank = internationalPriority.indexOfFirst {
+                                    channel.name.contains(it, ignoreCase = true)
+                                }
+                                if (rank < 0) Int.MAX_VALUE else rank
+                            }
+                            .take(12)
                         popular.chunked(3).forEach { rowChannels ->
                             item {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
