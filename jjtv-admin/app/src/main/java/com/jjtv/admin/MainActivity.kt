@@ -89,6 +89,7 @@ private fun JJTVAdminApp() {
         if (activeSession != null) {
             AdminDashboard(
                 token = activeSession.token,
+                role = activeSession.role,
                 selectedSection = selectedSection,
                 onSelectSection = { selectedSection = it },
                 onSignOut = {
@@ -209,6 +210,7 @@ private val adminSections = listOf(
 @Composable
 private fun AdminDashboard(
     token: String,
+    role: String,
     selectedSection: String,
     onSelectSection: (String) -> Unit,
     onSignOut: () -> Unit
@@ -224,7 +226,7 @@ private fun AdminDashboard(
                 )
                 Column(Modifier.weight(1f).fillMaxSize()) {
                     AdminTopBar(onSignOut)
-                    AdminContent(selectedSection, token, Modifier.weight(1f))
+                    AdminContent(selectedSection, token, role, Modifier.weight(1f))
                 }
             }
         } else {
@@ -315,7 +317,7 @@ private fun AdminTopBar(onSignOut: () -> Unit) {
 }
 
 @Composable
-private fun AdminContent(section: String, token: String, modifier: Modifier = Modifier) {
+private fun AdminContent(section: String, token: String, role: String, modifier: Modifier = Modifier) {
     Column(
         modifier
             .verticalScroll(rememberScrollState())
@@ -324,7 +326,7 @@ private fun AdminContent(section: String, token: String, modifier: Modifier = Mo
     ) {
         Text(section, color = AdminText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         if (section == "Channels") {
-            ChannelAdminContent(token)
+            ChannelAdminContent(token, role)
         } else if (section == "Dashboard") {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard("Channels", "—", "Awaiting backend", Modifier.weight(1f))
@@ -392,7 +394,7 @@ private fun MetricCard(
 }
 
 @Composable
-private fun ChannelAdminContent(token: String) {
+private fun ChannelAdminContent(token: String, role: String) {
     var channels by remember { mutableStateOf<List<AdminChannel>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -454,15 +456,17 @@ private fun ChannelAdminContent(token: String) {
                         Text(if (channel.isActive) "ACTIVE" else "INACTIVE", color = if (channel.isActive) Color(0xFF8FE3B0) else AdminGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     Text(channel.streamUrl, color = AdminMuted, fontSize = 10.sp, maxLines = 1)
-                    TextButton(onClick = {
-                        scope.launch {
-                            try {
-                                AdminApi.setActive(token, channel.id, !channel.isActive)
-                                message = if (channel.isActive) "Channel deactivated." else "Channel activated."
-                                refreshKey++
-                            } catch (error: Exception) { message = error.message ?: "Activation update failed" }
-                        }
-                    }) { Text(if (channel.isActive) "Deactivate" else "Activate", color = AdminGold) }
+                    if (role == "owner" || role == "admin") {
+                        TextButton(onClick = {
+                            scope.launch {
+                                try {
+                                    AdminApi.setActive(token, channel.id, !channel.isActive)
+                                    message = if (channel.isActive) "Channel deactivated." else "Channel activated."
+                                    refreshKey++
+                                } catch (error: Exception) { message = error.message ?: "Activation update failed" }
+                            }
+                        }) { Text(if (channel.isActive) "Deactivate" else "Activate", color = AdminGold) }
+                    }
                 }
             }
         }
