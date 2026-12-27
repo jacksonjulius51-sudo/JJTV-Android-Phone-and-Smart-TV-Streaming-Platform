@@ -46,6 +46,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -64,7 +68,7 @@ private val GoldDeep = Color(0xFFD99A28)
 private val Muted = Color(0xFFAAB9CC)
 private val White = Color(0xFFF7F8FC)
 
-data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null)
+data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null, val channelId: String? = null, val alternateStreamUrls: List<String> = emptyList())
 
 private fun isPlayableHttpUrl(value: String?): Boolean {
     if (value.isNullOrBlank()) return false
@@ -106,7 +110,9 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
                 country = item.optString("country").takeIf { it.isNotBlank() },
                 sourceName = item.optString("sourceName").takeIf { it.isNotBlank() },
                 sourceUrl = item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
-                quality = item.optString("quality").takeIf { it.isNotBlank() }
+                quality = item.optString("quality").takeIf { it.isNotBlank() },
+                channelId = item.optString("id").takeIf { it.isNotBlank() },
+                alternateStreamUrls = (item.optJSONArray("alternateStreamUrls")?.let { urls -> (0 until urls.length()).map { urls.optString(it) }.filter { isPlayableHttpUrl(it) } } ?: emptyList())
             )
         }
     } finally {
@@ -115,6 +121,17 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
 }
 
 private fun channelKey(value: String): String = value.lowercase().replace(Regex("[^a-z0-9]+"), "")
+
+private fun isTanzaniaChannel(channel: Channel): Boolean {
+    val country = channel.country?.trim()?.lowercase().orEmpty()
+    if (country in setOf("tz", "tza", "tanzania", "united republic of tanzania")) return true
+    val source = channel.sourceUrl?.lowercase().orEmpty()
+    if (source.contains("/countries/tz.m3u") || source.contains("/streams/tz.m3u") ||
+        source.contains("/channels/tz.m3u") || source.contains("/regions/tz.m3u")) return true
+    val identity = listOf(channel.name, channel.description, channel.sourceName).joinToString(" ").lowercase()
+    return Regex("\\b(tbc\\s*[12]?|itv\\s*tanzania|azam\\s*tv|clouds\\s*tv|wasafi\\s*tv|star\\s*tv\\s*tanzania|mwananchi\\s*tv|dodoma\\s*tv|ibn\\s*tv(?:\\s*africa)?|mahaasin\\s*tv|tanzania\\s*safari\\s*channel)\\b")
+        .containsMatchIn(identity)
+}
 
 private fun countryFlag(country: String?): String {
     val value = country?.trim().orEmpty()
@@ -230,7 +247,9 @@ private fun addMissingChannelLogos(channels: List<Channel>, logos: Map<String, S
     }
 
 private val thirdPartyPlaylists = listOf(
-    "https://iptv-org.github.io/iptv/countries/tz.m3u",
+    // These are channel-bearing playlists. index.m3u is a directory of relative
+    // playlist paths, not a media-channel playlist, so parsing it as streams yields zero.
+    // Keep Tanzania excluded per JJTV catalogue rules.
     "https://iptv-org.github.io/iptv/regions/afr.m3u",
     "https://iptv-org.github.io/iptv/categories/news.m3u",
     "https://iptv-org.github.io/iptv/categories/movies.m3u",
@@ -258,6 +277,7 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
     var logo: String? = null
     var country: String? = null
     var quality: String? = null
+    var channelId: String? = null
     val attribute = Regex("([\\w-]+)=\"([^\"]*)\"")
     text.lineSequence().forEach { raw ->
         val line = raw.trim()
@@ -271,6 +291,7 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                 category = normaliseChannelCategory(attrs["group-title"].orEmpty())
                 logo = attrs["tvg-logo"]?.takeIf { isPlayableHttpUrl(it) }
                 country = attrs["tvg-country"]?.takeIf { it.isNotBlank() }
+                channelId = attrs["tvg-id"]?.takeIf { it.isNotBlank() }
                 quality = Regex("(?i)\\b(4k|2160p|1080p|720p|480p|hd|sd)\\b")
                     .find(name)?.value?.uppercase()
             }
@@ -285,10 +306,11 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                         country = country,
                         sourceName = "iptv-org public playlist",
                         sourceUrl = playlistUrl,
-                        quality = quality
+                        quality = quality,
+                        channelId = channelId
                     )
                 }
-                name = ""; category = "General"; logo = null; country = null; quality = null
+                name = ""; category = "General"; logo = null; country = null; quality = null; channelId = null
             }
         }
     }
@@ -297,27 +319,92 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
 
 private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispatchers.IO) {
     val all = linkedMapOf<String, Channel>()
-    thirdPartyPlaylists.forEach { playlist ->
+    val visited = mutableSetOf<String>()
+
+    fun merge(channel: Channel) {
+        if (isTanzaniaChannel(channel)) return
+        val key = channelKey(channel.name)
+        val existing = all[key]
+        if (existing == null) {
+            all[key] = channel
+        } else {
+            val sameId = existing.channelId != null && channel.channelId != null &&
+                existing.channelId == channel.channelId
+            val sameCountry = existing.country != null && channel.country != null &&
+                existing.country.equals(channel.country, true)
+            val noConflictingId = existing.channelId == null || channel.channelId == null || sameId
+            if (noConflictingId && (sameId || sameCountry ||
+                    (existing.channelId == null && channel.channelId == null))) {
+                all[key] = existing.copy(
+                    alternateStreamUrls = (existing.alternateStreamUrls + listOfNotNull(channel.streamUrl) +
+                        channel.alternateStreamUrls).filter { isPlayableHttpUrl(it) && it != existing.streamUrl }.distinct()
+                )
+            }
+        }
+    }
+
+    suspend fun loadPlaylist(playlist: String, depth: Int = 0) {
+        if (depth > 1 || !visited.add(playlist)) return
         try {
             val connection = (URL(playlist).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 12000
                 readTimeout = 25000
-                setRequestProperty("User-Agent", "JJTV-Android/1.0")
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "JJTV-Android/1.2")
                 setRequestProperty("Accept", "audio/x-mpegurl, application/vnd.apple.mpegurl, */*")
             }
-            try {
-                if (connection.responseCode in 200..299) {
-                    val body = connection.inputStream.bufferedReader().use { it.readText() }
-                    parseM3uChannels(body, playlist).forEach { channel ->
-                        val key = channel.name.lowercase()
-                        if (!all.containsKey(key)) all[key] = channel
-                    }
+            val body = try {
+                if (connection.responseCode !in 200..299) return
+                connection.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                connection.disconnect()
+            }
+
+            // Resolve nested M3U playlist references against their parent URL.
+            // Never pass a playlist index's relative path to ExoPlayer as a stream URL.
+            val nested = mutableListOf<String>()
+            body.lineSequence().map { it.trim() }
+                .filter { it.isNotBlank() && !it.startsWith("#") }
+                .forEach { line ->
+                    val resolved = try { URL(URL(playlist), line).toString() } catch (_: Exception) { "" }
+                    if (resolved.substringBefore("?").endsWith(".m3u", true) &&
+                        isPlayableHttpUrl(resolved)) nested += resolved
                 }
-            } finally { connection.disconnect() }
-        } catch (_: Exception) { /* Continue with the next public playlist. */ }
+            parseM3uChannels(body, playlist).forEach(::merge)
+            nested.distinct().forEach { loadPlaylist(it, depth + 1) }
+        } catch (_: Exception) {
+            // One unavailable provider playlist must not cancel the remaining sources.
+        }
     }
-    val logos = fetchChannelLogos()
+
+    // Publicly listed free-to-air beIN SPORTS XTRA HLS endpoints.
+    // These are XTRA only (not beIN SPORTS English 1/2/3); availability and
+    // playback from each region must still be verified by the player.
+    val beinXtraFeeds = listOf(
+        "https://bein-xtra-bein.amagi.tv/playlist.m3u8",
+        "https://bein-xtra-xumo.amagi.tv/playlist.m3u8",
+        "https://bein-beinxtrasports-firetv.amagi.tv/playlist.m3u8"
+    ).filter { isPlayableHttpUrl(it) }
+    if (beinXtraFeeds.isNotEmpty()) {
+        merge(
+            Channel(
+                name = "beIN SPORTS XTRA",
+                category = "Sports",
+                description = "Free-to-air English-language XTRA channel • public HLS sources; regional playback unverified",
+                streamUrl = beinXtraFeeds.first(),
+                country = "United States",
+                sourceName = "Public IPTV / Amagi CDN listings",
+                sourceUrl = "https://github.com/iptv-org/iptv",
+                quality = "1080P",
+                channelId = "beINSPORTSXTRA.us",
+                alternateStreamUrls = beinXtraFeeds.drop(1)
+            )
+        )
+    }
+
+    thirdPartyPlaylists.forEach { loadPlaylist(it) }
+    val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
     addMissingChannelLogos(all.values.toList(), logos)
 }
 
@@ -465,7 +552,9 @@ fun JJTVApp() {
                         item.optString("country").takeIf { it.isNotBlank() },
                         item.optString("sourceName").takeIf { it.isNotBlank() },
                         item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
-                        item.optString("quality").takeIf { it.isNotBlank() })
+                        item.optString("quality").takeIf { it.isNotBlank() },
+                        item.optString("channelId").takeIf { it.isNotBlank() },
+                        (item.optJSONArray("alternateStreamUrls")?.let { urls -> (0 until urls.length()).map { urls.optString(it) }.filter { isPlayableHttpUrl(it) } } ?: emptyList()))
                 }
             } catch (_: Exception) { emptyList() }
         })
@@ -504,22 +593,31 @@ fun JJTVApp() {
         // Keep the JJTV catalogue as the primary list, but fill missing stream
         // URLs from exact-name matches in the configured public playlists.
         val enrichedCloud = cloudChannels.map { cloud ->
-            if (isPlayableHttpUrl(cloud.streamUrl)) cloud
-            else {
-                val match = importedByName[channelKey(cloud.name)]?.firstOrNull()
-                if (match != null) cloud.copy(
-                    streamUrl = match.streamUrl,
-                    sourceName = match.sourceName,
-                    sourceUrl = match.sourceUrl,
-                    quality = cloud.quality ?: match.quality
-                ) else cloud
+            // Only consider exact normalized channel names, and reject conflicting
+            // country metadata so similarly named regional feeds are not mixed.
+            val matches = importedByName[channelKey(cloud.name)].orEmpty().filter { candidate ->
+                cloud.country == null || candidate.country == null || cloud.country.equals(candidate.country, true)
             }
+            val match = matches.firstOrNull()
+            val primary = cloud.streamUrl?.takeIf { isPlayableHttpUrl(it) } ?: match?.streamUrl
+            cloud.copy(
+                streamUrl = primary,
+                sourceName = cloud.sourceName ?: match?.sourceName,
+                sourceUrl = cloud.sourceUrl ?: match?.sourceUrl,
+                quality = cloud.quality ?: match?.quality,
+                alternateStreamUrls = (cloud.alternateStreamUrls + matches.flatMap { listOfNotNull(it.streamUrl) + it.alternateStreamUrls })
+                    .filter { isPlayableHttpUrl(it) && it != primary }.distinct()
+            )
         }
         // Also retain playlist entries not already represented by the cloud catalogue.
         val additional = imported.filterNot { channelKey(it.name) in cloudNames }
-        val merged = (enrichedCloud + additional).distinctBy { channelKey(it.name) }
+        val merged = (enrichedCloud + additional)
+            .filterNot { isTanzaniaChannel(it) }
+            .distinctBy { channelKey(it.name) }
         val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
-        channels = addMissingChannelLogos(merged, logos)
+        // Do not erase a previously cached catalogue when both remote sources fail.
+        // Prefer freshly merged data, otherwise retain the last known channel list.
+        channels = if (merged.isNotEmpty()) addMissingChannelLogos(merged, logos) else channels
 
         val configured = channels.count { isPlayableHttpUrl(it.streamUrl) }
         val missing = channels.size - configured
@@ -571,6 +669,8 @@ fun JJTVApp() {
                 put("logoUrl", channel.logoUrl ?: ""); put("country", channel.country ?: "")
                 put("sourceName", channel.sourceName ?: ""); put("sourceUrl", channel.sourceUrl ?: "")
                 put("quality", channel.quality ?: "")
+                put("channelId", channel.channelId ?: "")
+                put("alternateStreamUrls", org.json.JSONArray(channel.alternateStreamUrls))
             })
         }
         preferences.edit().putString("channels_v1", array.toString()).apply()
@@ -1253,6 +1353,7 @@ private fun ChannelCard(
     onFavourite: () -> Unit,
     onPlay: () -> Unit
 ) {
+    val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(PanelLight.copy(alpha = .96f), Panel, Color(0xFF08244A))))
@@ -1284,6 +1385,22 @@ private fun ChannelCard(
                 }
             }
             Text(channel.category.uppercase(), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            if (channel.name.contains("beIN", ignoreCase = true) && channel.name.contains("Sports", ignoreCase = true)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("US CONNECT ↗", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://connect.beinsports.com/us/")))
+                        }.focusable().padding(vertical = 5.dp))
+                    Text("CANADA CONNECT ↗", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://connect.beinsports.com/ca/")))
+                        }.focusable().padding(vertical = 5.dp))
+                    Text("XTRA ↗", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.beinsportsxtra.com/en/beinsportsxtra")))
+                        }.focusable().padding(vertical = 5.dp))
+                }
+            }
         }
         Text(if (favourite) "★" else "☆", color = Gold, fontSize = 25.sp,
             modifier = Modifier.clickable { onFavourite() }.focusable().padding(5.dp))
@@ -1299,7 +1416,13 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
+    val streamCandidates = remember(channel) {
+        (listOfNotNull(channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }) + channel.alternateStreamUrls)
+            .filter { isPlayableHttpUrl(it) }.distinct()
+    }
+    var failoverIndex by remember(channel) { mutableIntStateOf(0) }
+    var currentStreamUrl by remember(channel) { mutableStateOf(streamCandidates.firstOrNull()) }
+    val streamUrl = currentStreamUrl
     val recoveryScope = rememberCoroutineScope()
     var compact by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
@@ -1335,15 +1458,28 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     }
     var volume by remember { mutableFloatStateOf(1f) }
     var playbackError by remember(streamUrl) { mutableStateOf<String?>(null) }
+    var trackStatus by remember(streamUrl) { mutableStateOf("Checking audio and video tracks…") }
     var retryAttempt by remember(streamUrl) { mutableIntStateOf(0) }
     var isRecovering by remember(streamUrl) { mutableStateOf(false) }
     var selectedQuality by remember(quality) { mutableStateOf(quality) }
     var pipPlayerView by remember { mutableStateOf<PlayerView?>(null) }
     val maxAutomaticRetries = 3
 
-    val player = remember(streamUrl) {
+    val httpDataSourceFactory = remember(context.applicationContext) {
+        DefaultHttpDataSource.Factory()
+            .setUserAgent("JJTV-Android/1.2 (Media3)")
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(20000)
+            .setAllowCrossProtocolRedirects(true)
+    }
+    val defaultMediaSourceFactory = remember(context.applicationContext, httpDataSourceFactory) {
+        DefaultMediaSourceFactory(context.applicationContext)
+            .setDataSourceFactory(httpDataSourceFactory)
+    }
+    val player = remember(streamUrl, defaultMediaSourceFactory) {
         if (streamUrl == null) null else try {
             ExoPlayer.Builder(context.applicationContext)
+                .setMediaSourceFactory(defaultMediaSourceFactory)
                 .setHandleAudioBecomingNoisy(true)
                 .build()
         } catch (error: Throwable) {
@@ -1485,6 +1621,7 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         if (player == null) return@DisposableEffect onDispose { }
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                playbackError = "${error.errorCodeName}: ${error.message.orEmpty()}"
                 if (retryAttempt < maxAutomaticRetries) {
                     retryAttempt += 1
                     val attempt = retryAttempt
@@ -1507,17 +1644,72 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                             playbackError = "Reconnect failed: ${retryError.javaClass.simpleName}: ${retryError.message.orEmpty()}"
                         }
                     }
+                } else if (failoverIndex + 1 < streamCandidates.size) {
+                    failoverIndex += 1
+                    retryAttempt = 0
+                    isRecovering = true
+                    playbackError = "Primary feed failed. Switching to backup ${failoverIndex + 1}/${streamCandidates.size - 1}…"
+                    currentStreamUrl = streamCandidates[failoverIndex]
                 } else {
                     isRecovering = false
-                    playbackError = "${error.errorCodeName}: ${error.message.orEmpty()}"
+                    playbackError = "${error.errorCodeName}: ${error.message.orEmpty()} • ${streamCandidates.size} feed(s) tried"
+                }
+            }
+
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                val hasVideo = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
+                val hasAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
+                val selectedVideo = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+                val selectedAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+                trackStatus = when {
+                    selectedVideo && selectedAudio -> "Audio + video tracks detected"
+                    selectedAudio && !selectedVideo -> "Audio is available, but no playable video track is selected"
+                    selectedVideo && !selectedAudio -> "Video track detected; audio track is missing"
+                    hasVideo && hasAudio -> "Audio/video tracks available; waiting for selection"
+                    else -> "Waiting for audio/video tracks…"
+                }
+                // Do not treat an empty, not-yet-populated track list as an audio-only feed.
+                // A real audio-only stream must expose an audio track and no video track.
+                if (player.playbackState == androidx.media3.common.Player.STATE_READY && hasAudio && !hasVideo) {
+                    player.pause()
+                    if (failoverIndex + 1 < streamCandidates.size) {
+                        failoverIndex += 1
+                        retryAttempt = 0
+                        isRecovering = true
+                        playbackError = "Audio-only feed. Switching to video backup ${failoverIndex + 1}/${streamCandidates.size - 1}…"
+                        currentStreamUrl = streamCandidates[failoverIndex]
+                    } else {
+                        isRecovering = false
+                        playbackError = "Audio track found but no video track. ${streamCandidates.size} configured feed(s) tried."
+                    }
                 }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == androidx.media3.common.Player.STATE_READY) {
+                    val readyTracks = player.currentTracks.groups
+                    val readyHasVideo = readyTracks.any { it.type == C.TRACK_TYPE_VIDEO }
+                    val readyHasAudio = readyTracks.any { it.type == C.TRACK_TYPE_AUDIO }
                     retryAttempt = 0
                     isRecovering = false
-                    playbackError = null
+                    if (readyHasVideo) {
+                        playbackError = null
+                    } else if (readyHasAudio) {
+                        // Some sources publish track groups only when STATE_READY is reached.
+                        // Re-check here so audio-only feeds cannot remain stuck with sound/no picture.
+                        player.pause()
+                        if (failoverIndex + 1 < streamCandidates.size) {
+                            failoverIndex += 1
+                            retryAttempt = 0
+                            isRecovering = true
+                            playbackError = "Audio-only feed confirmed. Switching to video backup ${failoverIndex + 1}/${streamCandidates.size - 1}…"
+                            currentStreamUrl = streamCandidates[failoverIndex]
+                        } else {
+                            playbackError = "Audio track found but no video track. ${streamCandidates.size} configured feed(s) tried."
+                        }
+                    } else {
+                        trackStatus = "No audio/video tracks reported by this source yet."
+                    }
                 }
             }
         }
@@ -1532,9 +1724,66 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         if (player != null && streamUrl != null) {
             try {
                 applyQuality(quality)
-                player.setMediaItem(MediaItem.fromUri(streamUrl))
+                val parsedPath = try { java.net.URI(streamUrl).path.orEmpty().lowercase() } catch (_: Exception) { "" }
+                val mediaItem = MediaItem.Builder()
+                    .setUri(streamUrl)
+                    .apply {
+                        if (parsedPath.endsWith(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
+                    }
+                    .build()
+                if (parsedPath.endsWith(".m3u8")) {
+                    // Some broadcasters publish incomplete HLS master-playlist codec metadata.
+                    // Disabling chunkless preparation lets Media3 inspect the media segments.
+                    val hlsSource = HlsMediaSource.Factory(httpDataSourceFactory)
+                        .setAllowChunklessPreparation(false)
+                        .createMediaSource(mediaItem)
+                    player.setMediaSource(hlsSource)
+                } else {
+                    player.setMediaItem(mediaItem)
+                }
                 player.prepare()
                 player.playWhenReady = autoplay
+
+                // Detect a live HLS feed that silently remains in BUFFERING after it has played.
+                // Startup buffering is intentionally excluded; recovery is bounded per channel.
+                var hasPlayedOnce = false
+                var bufferingSinceMs = 0L
+                var stallRecoveryCount = 0
+                var stallFailureReported = false
+                while (true) {
+                    delay(1_000L)
+                    if (player.isPlaying) hasPlayedOnce = true
+                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                    val isBufferingLive = hasPlayedOnce &&
+                        player.playWhenReady &&
+                        player.playbackState == androidx.media3.common.Player.STATE_BUFFERING
+                    if (!isBufferingLive) {
+                        bufferingSinceMs = 0L
+                        stallFailureReported = false
+                        continue
+                    }
+                    if (bufferingSinceMs == 0L) bufferingSinceMs = nowMs
+                    if (nowMs - bufferingSinceMs < 15_000L || isRecovering) continue
+
+                    if (stallRecoveryCount < 2) {
+                        stallRecoveryCount += 1
+                        isRecovering = true
+                        playbackError = "Live broadcast stalled. Rejoining the live edge… ($stallRecoveryCount/2)"
+                        bufferingSinceMs = 0L
+                        try {
+                            player.seekToDefaultPosition()
+                            player.prepare()
+                            player.playWhenReady = true
+                        } catch (recoveryError: Throwable) {
+                            isRecovering = false
+                            playbackError = "Live recovery failed: ${recoveryError.javaClass.simpleName}: ${recoveryError.message.orEmpty()}"
+                        }
+                    } else if (!stallFailureReported) {
+                        stallFailureReported = true
+                        isRecovering = false
+                        playbackError = "This channel remained stalled after 2 recovery attempts. Try again or check the source feed."
+                    }
+                }
             } catch (error: Throwable) {
                 playbackError = "Unable to start stream: ${error.javaClass.simpleName}: ${error.message.orEmpty()}"
             }
@@ -1609,6 +1858,9 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                         modifier = Modifier.clickable { showSettings = true }.padding(6.dp))
                 }
             }
+        }
+        if (player != null && showHints && !fullScreen) {
+            Text(trackStatus, color = if (trackStatus.contains("no playable video", true) || trackStatus.contains("missing", true)) Gold else Muted, fontSize = 10.sp)
         }
         if (isRecovering && showHints) {
             Text("JJTV is trying to restore the live broadcast. Your selected channel will not be changed.", color = Gold, fontSize = 11.sp)
