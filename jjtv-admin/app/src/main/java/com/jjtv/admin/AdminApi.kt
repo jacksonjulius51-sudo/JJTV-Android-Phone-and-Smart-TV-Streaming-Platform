@@ -115,11 +115,11 @@ object AdminApi {
 
     suspend fun createSubscriptionPlan(
         token: String, code: String, name: String, amount: Long,
-        intervalUnit: String, intervalCount: Int, providerPlanId: String?, channelIds: List<Long>
+        intervalUnit: String, intervalCount: Int, providerPlanId: String?, channelIds: List<Long>, currency: String
     ) {
         request("/api/admin/subscription-plans", "POST", token, JSONObject()
             .put("code",code.trim().lowercase()).put("name",name.trim())
-            .put("amount",amount).put("currency","TZS")
+            .put("amount",amount).put("currency",currency)
             .put("intervalUnit",intervalUnit).put("intervalCount",intervalCount)
             .put("providerPlanId",providerPlanId?.trim().orEmpty()).put("channelIds",org.json.JSONArray(channelIds)).put("isActive",true))
     }
