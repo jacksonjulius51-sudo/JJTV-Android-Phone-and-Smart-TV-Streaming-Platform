@@ -1,0 +1,376 @@
+package com.jjtv.admin
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val AdminBackground = Color(0xFF071522)
+private val AdminPanel = Color(0xFF10283D)
+private val AdminPanelAlt = Color(0xFF163650)
+private val AdminBlue = Color(0xFF1769AA)
+private val AdminGold = Color(0xFFFFC857)
+private val AdminText = Color(0xFFF4F7FB)
+private val AdminMuted = Color(0xFFA9B8C8)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = AdminGold,
+                    secondary = AdminBlue,
+                    background = AdminBackground,
+                    surface = AdminPanel,
+                    onPrimary = AdminBackground,
+                    onBackground = AdminText,
+                    onSurface = AdminText
+                )
+            ) {
+                JJTVAdminApp()
+            }
+        }
+    }
+}
+
+@Composable
+private fun JJTVAdminApp() {
+    var showPreview by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var selectedSection by remember { mutableStateOf("Dashboard") }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = AdminBackground
+    ) {
+        if (showPreview) {
+            AdminDashboard(
+                selectedSection = selectedSection,
+                onSelectSection = { selectedSection = it },
+                onSignOut = { showPreview = false }
+            )
+        } else {
+            AdminLogin(
+                email = email,
+                onEmailChange = { email = it },
+                password = password,
+                onPasswordChange = { password = it },
+                onPreview = { showPreview = true }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdminLogin(
+    email: String,
+    onEmailChange: (String) -> Unit,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    onPreview: () -> Unit
+) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AdminBackground)
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val cardWidth = if (maxWidth >= 720.dp) 480.dp else maxWidth
+        Column(
+            modifier = Modifier
+                .width(cardWidth)
+                .background(AdminPanel, RoundedCornerShape(28.dp))
+                .padding(if (maxWidth >= 720.dp) 36.dp else 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text("JJTV", color = AdminGold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("ADMIN CONTROL", color = AdminText, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+            Text(
+                "Manage your streaming platform from one secure place.",
+                color = AdminMuted,
+                fontSize = 14.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(
+                value = email,
+                onValueChange = onEmailChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Administrator email") },
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = onPasswordChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Password") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation()
+            )
+            Button(
+                onClick = { },
+                enabled = false,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    disabledContainerColor = AdminBlue.copy(alpha = 0.45f),
+                    disabledContentColor = AdminText.copy(alpha = 0.65f)
+                )
+            ) {
+                Text("SECURE SIGN-IN — NOT CONNECTED")
+            }
+            Text(
+                "Authentication will be activated after the secure backend is implemented. These fields do not send or save credentials.",
+                color = AdminMuted,
+                fontSize = 12.sp
+            )
+            TextButton(
+                onClick = onPreview,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) {
+                Text("Preview admin dashboard", color = AdminGold)
+            }
+        }
+    }
+}
+
+private val adminSections = listOf(
+    "Dashboard", "Channels", "Stream Health", "Categories",
+    "EPG & Schedule", "Users", "Parental Controls", "Analytics",
+    "Announcements", "Admin Security", "System"
+)
+
+@Composable
+private fun AdminDashboard(
+    selectedSection: String,
+    onSelectSection: (String) -> Unit,
+    onSignOut: () -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val isLargeScreen = maxWidth >= 760.dp
+        if (isLargeScreen) {
+            Row(Modifier.fillMaxSize()) {
+                AdminNavigation(
+                    selectedSection = selectedSection,
+                    onSelectSection = onSelectSection,
+                    modifier = Modifier.width(230.dp).fillMaxSize()
+                )
+                Column(Modifier.weight(1f).fillMaxSize()) {
+                    AdminTopBar(onSignOut)
+                    AdminContent(selectedSection, Modifier.weight(1f))
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                AdminTopBar(onSignOut)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    adminSections.forEach { section ->
+                        SectionButton(section, selectedSection == section) {
+                            onSelectSection(section)
+                        }
+                    }
+                }
+                AdminContent(selectedSection, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminNavigation(
+    selectedSection: String,
+    onSelectSection: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier
+            .background(AdminPanel)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("JJTV", color = AdminGold, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+        Text("ADMIN CONTROL", color = AdminMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        adminSections.forEach { section ->
+            SectionButton(section, selectedSection == section) {
+                onSelectSection(section)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionButton(
+    section: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    if (selected) {
+        Button(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = AdminBlue)
+        ) {
+            Text(section, color = AdminText)
+        }
+    } else {
+        TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+            Text(section, color = AdminMuted)
+        }
+    }
+}
+
+@Composable
+private fun AdminTopBar(onSignOut: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(AdminPanel)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column {
+            Text("JJTV ADMIN", color = AdminText, fontWeight = FontWeight.Bold)
+            Text("Platform control centre", color = AdminMuted, fontSize = 11.sp)
+        }
+        TextButton(onClick = onSignOut) {
+            Text("Exit preview", color = AdminGold)
+        }
+    }
+}
+
+@Composable
+private fun AdminContent(section: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text(section, color = AdminText, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = AdminPanelAlt),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("DESIGN PREVIEW ONLY", color = AdminGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "The admin backend is not connected. No live channel, user, schedule or platform data is being changed.",
+                    color = AdminText,
+                    fontSize = 13.sp
+                )
+            }
+        }
+
+        if (section == "Dashboard") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MetricCard("Channels", "—", "Awaiting backend", Modifier.weight(1f))
+                MetricCard("Stream health", "—", "Not connected", Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MetricCard("Viewers", "—", "No live analytics", Modifier.weight(1f))
+                MetricCard("Alerts", "—", "Monitoring pending", Modifier.weight(1f))
+            }
+            Text("Administration modules", color = AdminText, fontWeight = FontWeight.Bold)
+            adminSections.drop(1).forEach { module ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = AdminPanel),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(module, color = AdminText, fontWeight = FontWeight.Medium)
+                        Text("PLANNED", color = AdminGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        } else {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AdminPanel),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Module foundation ready", color = AdminGold, fontWeight = FontWeight.Bold)
+                    Text(
+                        "This section is a navigation placeholder. Its live controls will be added only after the secure API and permissions are implemented.",
+                        color = AdminMuted,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricCard(
+    title: String,
+    value: String,
+    caption: String,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = AdminPanel),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(title, color = AdminMuted, fontSize = 11.sp)
+            Text(value, color = AdminGold, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
+            Text(caption, color = AdminMuted, fontSize = 10.sp)
+        }
+    }
+}
