@@ -98,10 +98,15 @@ function parsePlaylist(text: string, sourceUrl: string) {
 async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown>>> {
   const playlists = [
     "https://iptv-org.github.io/iptv/regions/afr.m3u",
+    "https://iptv-org.github.io/iptv/languages/eng.m3u",
+    "https://iptv-org.github.io/iptv/languages/swa.m3u",
     "https://iptv-org.github.io/iptv/categories/news.m3u",
     "https://iptv-org.github.io/iptv/categories/movies.m3u",
     "https://iptv-org.github.io/iptv/categories/sports.m3u",
     "https://iptv-org.github.io/iptv/categories/music.m3u",
+    "https://iptv-org.github.io/iptv/categories/entertainment.m3u",
+    "https://iptv-org.github.io/iptv/categories/documentary.m3u",
+    "https://iptv-org.github.io/iptv/categories/kids.m3u",
   ];
   const responses = await Promise.allSettled(playlists.map(async source => {
     const response = await fetch(source, {
