@@ -144,35 +144,85 @@ private fun countryFlag(country: String?): String {
 }
 
 private suspend fun fetchChannelLogos(): Map<String, String> = withContext(Dispatchers.IO) {
-    val connection = (URL("https://iptv-org.github.io/api/channels.json").openConnection() as HttpURLConnection).apply {
-        connectTimeout = 10000
-        readTimeout = 20000
-        setRequestProperty("User-Agent", "JJTV-Android/1.1")
-        setRequestProperty("Accept", "application/json")
-    }
-    try {
-        if (connection.responseCode !in 200..299) return@withContext emptyMap()
-        val array = org.json.JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
-        val logos = mutableMapOf<String, String>()
-        for (i in 0 until array.length()) {
-            val item = array.optJSONObject(i) ?: continue
-            val logo = item.optString("logo").takeIf { isPlayableHttpUrl(it) } ?: continue
-            val names = mutableListOf(item.optString("name"))
-            val aliases = item.optJSONArray("alt_names")
-            if (aliases != null) for (j in 0 until aliases.length()) names += aliases.optString(j)
-            names.filter { it.isNotBlank() }.forEach { name ->
-                val key = channelKey(name)
-                if (key.isNotBlank() && !logos.containsKey(key)) logos[key] = logo
-            }
+    fun readJsonArray(endpoint: String): org.json.JSONArray? {
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10000
+            readTimeout = 25000
+            setRequestProperty("User-Agent", "JJTV-Android/1.2")
+            setRequestProperty("Accept", "application/json")
         }
-        logos
-    } catch (_: Exception) {
-        emptyMap()
-    } finally {
-        connection.disconnect()
+        return try {
+            if (connection.responseCode !in 200..299) null
+            else org.json.JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
     }
-}
 
+    // IPTV-org removed the old "logo" property from channels.json in 2025.
+    // The current API publishes logos.json separately and links each logo by channel ID.
+    val channelData = readJsonArray("https://iptv-org.github.io/api/channels.json")
+        ?: return@withContext emptyMap()
+    val logoData = readJsonArray("https://iptv-org.github.io/api/logos.json")
+        ?: return@withContext emptyMap()
+
+    val logoByChannel = mutableMapOf<String, String>()
+    val groupedLogos = mutableMapOf<String, MutableList<org.json.JSONObject>>()
+    for (i in 0 until logoData.length()) {
+        val item = logoData.optJSONObject(i) ?: continue
+        val channelId = item.optString("channel").trim()
+        val url = item.optString("url").trim()
+        if (channelId.isBlank() || !url.startsWith("https://", ignoreCase = true)) continue
+        groupedLogos.getOrPut(channelId) { mutableListOf() }.add(item)
+    }
+
+    fun formatRank(item: org.json.JSONObject): Int = when (item.optString("format").uppercase()) {
+        "PNG" -> 0
+        "WEBP" -> 1
+        "JPEG" -> 2
+        "AVIF" -> 3
+        "APNG" -> 4
+        "GIF" -> 5
+        // SVG is deliberately last: the current Coil image loader has no SVG decoder.
+        "SVG" -> 9
+        else -> 8
+    }
+
+    groupedLogos.forEach { (channelId, candidates) ->
+        val selected = candidates
+            .filter { formatRank(it) < 9 }
+            .sortedWith(
+                compareByDescending<org.json.JSONObject> { it.optBoolean("in_use", false) }
+                    .thenBy { formatRank(it) }
+                    .thenBy {
+                        kotlin.math.abs(it.optInt("width", 512) - 512) +
+                            kotlin.math.abs(it.optInt("height", 512) - 512)
+                    }
+            )
+            .firstOrNull()
+        val url = selected?.optString("url")?.takeIf { it.startsWith("https://", true) }
+        if (url != null) logoByChannel[channelId] = url
+    }
+
+    val logosByName = mutableMapOf<String, String>()
+    for (i in 0 until channelData.length()) {
+        val item = channelData.optJSONObject(i) ?: continue
+        val channelId = item.optString("id").trim()
+        val logo = logoByChannel[channelId] ?: continue
+        val names = mutableListOf(item.optString("name"))
+        val aliases = item.optJSONArray("alt_names")
+        if (aliases != null) {
+            for (j in 0 until aliases.length()) names += aliases.optString(j)
+        }
+        names.filter { it.isNotBlank() }.forEach { name ->
+            val key = channelKey(name)
+            if (key.isNotBlank() && !logosByName.containsKey(key)) logosByName[key] = logo
+        }
+    }
+    logosByName
+}
 private fun addMissingChannelLogos(channels: List<Channel>, logos: Map<String, String>): List<Channel> =
     channels.map { channel ->
         if (isPlayableHttpUrl(channel.logoUrl)) channel
