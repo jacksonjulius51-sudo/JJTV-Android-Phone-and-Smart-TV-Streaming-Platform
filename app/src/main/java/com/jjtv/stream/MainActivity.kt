@@ -634,22 +634,49 @@ fun JJTVApp() {
                         item { SectionHeading("", "International Channels") }
                         // Curated international home-screen lineup. Only catalogue
                         // entries with real imported channel records are shown.
+                        // International priority order. These names only promote matching
+                        // catalogue records; they do not create or certify stream URLs.
                         val internationalPriority = listOf(
+                            "Al Jazeera English",
                             "Al Jazeera",
+                            "beIN Sports 2",
+                            "beIN Sports 3",
                             "beIN Sports English 2",
-                            "MBC MAX",
-                            "beIN Sports Extra 1",
-                            "CNN",
                             "beIN Sports English 1",
+                            "Sony MAX",
+                            "Sony Max",
+                            "MBC MAX",
+                            "WWE Network",
+                            "WWE",
                             "BBC News",
                             "BBC World News",
+                            "CNN International",
+                            "CNN",
                             "Sky News",
+                            "Sky Sports",
+                            "Eurosport",
+                            "ESPN",
+                            "SuperSport",
+                            "DAZN",
                             "France 24",
                             "DW",
                             "CNBC",
                             "Bloomberg",
-                            "beIN Sports USA",
-                            "beIN Sports Xtra 1"
+                            "Al Arabiya",
+                            "Euronews",
+                            "Discovery Channel",
+                            "National Geographic",
+                            "Animal Planet",
+                            "History",
+                            "HBO",
+                            "Star Movies",
+                            "Sony Entertainment Television",
+                            "MTV",
+                            "Trace Urban",
+                            "Trace Africa",
+                            "Cartoon Network",
+                            "Nickelodeon",
+                            "Disney Channel"
                         )
                         val popular = visible
                             .distinctBy { it.name.lowercase() }
