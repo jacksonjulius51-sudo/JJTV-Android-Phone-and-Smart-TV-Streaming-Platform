@@ -243,7 +243,7 @@ private fun AdminDashboard(
                         }
                     }
                 }
-                AdminContent(selectedSection, Modifier.weight(1f))
+                AdminContent(selectedSection, token, Modifier.weight(1f))
             }
         }
     }
@@ -309,7 +309,7 @@ private fun AdminTopBar(onSignOut: () -> Unit) {
             Text("Authenticated administration", color = AdminMuted, fontSize = 11.sp)
         }
         TextButton(onClick = onSignOut) {
-            Text("Exit preview", color = AdminGold)
+            Text("Sign out", color = AdminGold)
         }
     }
 }
