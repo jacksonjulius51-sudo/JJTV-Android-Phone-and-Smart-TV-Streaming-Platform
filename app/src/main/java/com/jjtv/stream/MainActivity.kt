@@ -469,7 +469,11 @@ fun JJTVApp() {
         // Keep the JJTV catalogue as the primary list, but fill missing stream
         // URLs from exact-name matches in the configured public playlists.
         val enrichedCloud = cloudChannels.map { cloud ->
-            if (isPlayableHttpUrl(cloud.streamUrl)) cloud
+            val playlistMatches = importedByName[channelKey(cloud.name)].orEmpty()
+            if (isPlayableHttpUrl(cloud.streamUrl)) cloud.copy(
+                alternateStreamUrls = (cloud.alternateStreamUrls + playlistMatches.flatMap { listOfNotNull(it.streamUrl) + it.alternateStreamUrls })
+                    .filter { isPlayableHttpUrl(it) && it != cloud.streamUrl }.distinct()
+            )
             else {
                 val match = importedByName[channelKey(cloud.name)]?.firstOrNull()
                 if (match != null) cloud.copy(
