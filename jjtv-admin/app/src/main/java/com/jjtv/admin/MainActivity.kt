@@ -390,3 +390,81 @@ private fun MetricCard(
         }
     }
 }
+
+@Composable
+private fun ChannelAdminContent(token: String) {
+    var channels by remember { mutableStateOf<List<AdminChannel>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableStateOf(0) }
+    var name by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("News") }
+    var streamUrl by remember { mutableStateOf("") }
+    var logoUrl by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(token, refreshKey) {
+        loading = true
+        try { channels = AdminApi.channels(token); message = null }
+        catch (error: Exception) { message = error.message ?: "Unable to load channels" }
+        finally { loading = false }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Live catalogue", color = AdminGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text("New channels are saved inactive. Only an authorized administrator can activate them.", color = AdminMuted, fontSize = 12.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Add channel", color = AdminText, fontWeight = FontWeight.Bold)
+                OutlinedTextField(value = name, onValueChange = { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Channel name") }, singleLine = true)
+                OutlinedTextField(value = category, onValueChange = { category = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Category") }, singleLine = true)
+                OutlinedTextField(value = streamUrl, onValueChange = { streamUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Authorized stream URL") }, singleLine = true)
+                OutlinedTextField(value = logoUrl, onValueChange = { logoUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Logo URL (optional)") }, singleLine = true)
+                Button(onClick = {
+                    scope.launch {
+                        saving = true
+                        try {
+                            AdminApi.createChannel(token, name, category, streamUrl, logoUrl.ifBlank { null })
+                            name = ""; streamUrl = ""; logoUrl = ""
+                            message = "Channel added as inactive. Verify it before activation."
+                            refreshKey++
+                        } catch (error: Exception) { message = error.message ?: "Could not add channel" }
+                        finally { saving = false }
+                    }
+                }, enabled = !saving && name.isNotBlank() && category.isNotBlank() && streamUrl.startsWith("https://")) {
+                    Text(if (saving) "Saving…" else "Add inactive channel")
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text("Channels (" + channels.size + ")", color = AdminText, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { refreshKey++ }, enabled = !loading) { Text("Refresh", color = AdminGold) }
+        }
+        if (loading) Text("Loading catalogue…", color = AdminMuted)
+        if (message != null) Text(message!!, color = AdminGold, fontSize = 12.sp)
+        channels.forEach { channel ->
+            Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(channel.name, color = AdminText, fontWeight = FontWeight.Bold)
+                            Text(channel.category, color = AdminMuted, fontSize = 11.sp)
+                        }
+                        Text(if (channel.isActive) "ACTIVE" else "INACTIVE", color = if (channel.isActive) Color(0xFF8FE3B0) else AdminGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(channel.streamUrl, color = AdminMuted, fontSize = 10.sp, maxLines = 1)
+                    TextButton(onClick = {
+                        scope.launch {
+                            try {
+                                AdminApi.setActive(token, channel.id, !channel.isActive)
+                                message = if (channel.isActive) "Channel deactivated." else "Channel activated."
+                                refreshKey++
+                            } catch (error: Exception) { message = error.message ?: "Activation update failed" }
+                        }
+                    }) { Text(if (channel.isActive) "Deactivate" else "Activate", color = AdminGold) }
+                }
+            }
+        }
+    }
+}
