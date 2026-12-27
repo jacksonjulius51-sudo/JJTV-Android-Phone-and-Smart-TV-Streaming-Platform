@@ -1405,11 +1405,31 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                 }
             }
 
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                // A TV channel must deliver video, not just audio. Some broken
+                // feeds return audio successfully while the picture stays black.
+                if (player.playbackState == androidx.media3.common.Player.STATE_READY &&
+                    tracks.groups.none { it.type == C.TRACK_TYPE_VIDEO }) {
+                    player.pause()
+                    if (failoverIndex + 1 < streamCandidates.size) {
+                        failoverIndex += 1
+                        retryAttempt = 0
+                        isRecovering = true
+                        playbackError = "Audio-only feed detected. Switching to video backup " + (failoverIndex + 1) + "/" + (streamCandidates.size - 1) + "…"
+                        currentStreamUrl = streamCandidates[failoverIndex]
+                    } else {
+                        isRecovering = false
+                        playbackError = "This feed has audio but no video track. No video-capable backup feed is configured."
+                    }
+                }
+            }
+
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == androidx.media3.common.Player.STATE_READY) {
                     retryAttempt = 0
                     isRecovering = false
-                    playbackError = null
+                    // Do not clear an audio-only warning raised by onTracksChanged.
+                    if (player.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }) playbackError = null
                 }
             }
         }
