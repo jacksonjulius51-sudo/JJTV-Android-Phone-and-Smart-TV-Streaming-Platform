@@ -63,7 +63,7 @@ private val GoldDeep = Color(0xFFD99A28)
 private val Muted = Color(0xFFAAB9CC)
 private val White = Color(0xFFF7F8FC)
 
-data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null)
+data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null, val channelId: String? = null)
 
 private fun isPlayableHttpUrl(value: String?): Boolean {
     if (value.isNullOrBlank()) return false
@@ -105,7 +105,8 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
                 country = item.optString("country").takeIf { it.isNotBlank() },
                 sourceName = item.optString("sourceName").takeIf { it.isNotBlank() },
                 sourceUrl = item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
-                quality = item.optString("quality").takeIf { it.isNotBlank() }
+                quality = item.optString("quality").takeIf { it.isNotBlank() },
+                channelId = item.optString("id").takeIf { it.isNotBlank() }
             )
         }
     } finally {
@@ -153,10 +154,10 @@ private fun countryFlag(country: String?): String {
 }
 
 private suspend fun fetchChannelLogos(): Map<String, String> = withContext(Dispatchers.IO) {
-    val connection = (URL("https://iptv-org.github.io/api/channels.json").openConnection() as HttpURLConnection).apply {
-        connectTimeout = 10000
-        readTimeout = 20000
-        setRequestProperty("User-Agent", "JJTV-Android/1.1")
+    val connection = (URL("https://iptv-org.github.io/api/logos.json").openConnection() as HttpURLConnection).apply {
+        connectTimeout = 15000
+        readTimeout = 45000
+        setRequestProperty("User-Agent", "JJTV-Android/1.2")
         setRequestProperty("Accept", "application/json")
     }
     try {
@@ -165,35 +166,26 @@ private suspend fun fetchChannelLogos(): Map<String, String> = withContext(Dispa
         val logos = mutableMapOf<String, String>()
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
-            val logo = item.optString("logo").takeIf { isPlayableHttpUrl(it) } ?: continue
-            val names = mutableListOf(item.optString("name"))
-            val aliases = item.optJSONArray("alt_names")
-            if (aliases != null) for (j in 0 until aliases.length()) names += aliases.optString(j)
-            names.filter { it.isNotBlank() }.forEach { name ->
-                val key = channelKey(name)
-                if (key.isNotBlank() && !logos.containsKey(key)) logos[key] = logo
-            }
+            val channelId = item.optString("channel").trim()
+            val format = item.optString("format").uppercase()
+            val logo = item.optString("url").takeIf { isPlayableHttpUrl(it) } ?: continue
+            if (channelId.isBlank() || format !in setOf("PNG", "JPEG", "WEBP", "GIF")) continue
+            if (item.optBoolean("in_use", false) || !logos.containsKey(channelId)) logos[channelId] = logo
         }
         logos
-    } catch (_: Exception) {
-        emptyMap()
-    } finally {
-        connection.disconnect()
-    }
+    } catch (_: Exception) { emptyMap() }
+    finally { connection.disconnect() }
 }
 
 private fun addMissingChannelLogos(channels: List<Channel>, logos: Map<String, String>): List<Channel> =
     channels.map { channel ->
         if (isPlayableHttpUrl(channel.logoUrl)) channel
-        else channel.copy(logoUrl = logos[channelKey(channel.name)])
+        else channel.copy(logoUrl = channel.channelId?.let { logos[it] })
     }
 
+// One master playlist avoids category overlap and provides a broad international catalogue.
 private val thirdPartyPlaylists = listOf(
-    "https://iptv-org.github.io/iptv/regions/afr.m3u",
-    "https://iptv-org.github.io/iptv/categories/news.m3u",
-    "https://iptv-org.github.io/iptv/categories/movies.m3u",
-    "https://iptv-org.github.io/iptv/categories/sports.m3u",
-    "https://iptv-org.github.io/iptv/categories/music.m3u"
+    "https://iptv-org.github.io/iptv/index.m3u"
 )
 
 private fun normaliseChannelCategory(value: String): String {
@@ -216,6 +208,7 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
     var logo: String? = null
     var country: String? = null
     var quality: String? = null
+    var channelId: String? = null
     val attribute = Regex("([\\w-]+)=\"([^\"]*)\"")
     text.lineSequence().forEach { raw ->
         val line = raw.trim()
@@ -228,26 +221,30 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                 }
                 category = normaliseChannelCategory(attrs["group-title"].orEmpty())
                 logo = attrs["tvg-logo"]?.takeIf { isPlayableHttpUrl(it) }
+                channelId = attrs["tvg-id"]?.takeIf { it.isNotBlank() }
                 country = (attrs["tvg-country"]?.takeIf { it.isNotBlank() }
-                    ?: attrs["tvg-id"]?.takeIf { Regex("(?i)(?:^|\\.)tz(?:@|$)").containsMatchIn(it) }?.let { "TZ" })
-                quality = Regex("(?i)\\b(4k|2160p|1080p|720p|480p|hd|sd)\\b")
+                    ?: channelId?.takeIf { Regex("(?i)(?:^|\\.)tz(?:@|$)").containsMatchIn(it) }?.let { "TZ" })
+                quality = Regex("(?i)\\b(4k|2160p|1440p|1080p|720p|uhd|fhd|hd)\\b")
                     .find(name)?.value?.uppercase()
+                    ?: Regex("(?i)@(?:4K|2160P|1440P|1080P|720P|UHD|FHD|HD)(?:$|[^A-Z])")
+                        .find(channelId.orEmpty())?.value?.removePrefix("@")?.uppercase()
             }
             line.isNotBlank() && !line.startsWith("#") -> {
-                if (name.isNotBlank() && isPlayableHttpUrl(line)) {
+                if (name.isNotBlank() && isPlayableHttpUrl(line) && quality != null) {
                     result += Channel(
-                        name = name.replace(Regex("\\s*\\((?:4K|2160P|1080P|720P|480P|HD|SD)\\)\\s*$", RegexOption.IGNORE_CASE), "").trim(),
+                        name = name.replace(Regex("\\s*\\((?:4K|2160P|1440P|1080P|720P|UHD|FHD|HD|480P|SD)\\)\\s*$", RegexOption.IGNORE_CASE), "").trim(),
                         category = category,
-                        description = "Public playlist entry • verify availability in player",
+                        description = "HD-labelled public playlist entry • stream playback not yet independently verified",
                         streamUrl = line,
                         logoUrl = logo,
                         country = country,
                         sourceName = "iptv-org public playlist",
                         sourceUrl = playlistUrl,
-                        quality = quality
+                        quality = quality,
+                        channelId = channelId
                     )
                 }
-                name = ""; category = "General"; logo = null; country = null; quality = null
+                name = ""; category = "General"; logo = null; country = null; quality = null; channelId = null
             }
         }
     }
@@ -424,7 +421,8 @@ fun JJTVApp() {
                         item.optString("country").takeIf { it.isNotBlank() },
                         item.optString("sourceName").takeIf { it.isNotBlank() },
                         item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
-                        item.optString("quality").takeIf { it.isNotBlank() })
+                        item.optString("quality").takeIf { it.isNotBlank() },
+                        item.optString("channelId").takeIf { it.isNotBlank() })
                 }.filterNot { isTanzaniaChannel(it) }
             } catch (_: Exception) { emptyList() }
         })
@@ -532,6 +530,7 @@ fun JJTVApp() {
                 put("logoUrl", channel.logoUrl ?: ""); put("country", channel.country ?: "")
                 put("sourceName", channel.sourceName ?: ""); put("sourceUrl", channel.sourceUrl ?: "")
                 put("quality", channel.quality ?: "")
+                put("channelId", channel.channelId ?: "")
             })
         }
         preferences.edit().putString("channels_v1", array.toString()).apply()
