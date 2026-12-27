@@ -385,6 +385,7 @@ fun JJTVApp() {
     }
     var activeChannel by remember { mutableStateOf<Channel?>(null) }
     var startupAutoplayHandled by remember { mutableStateOf(false) }
+    var catalogueLoaded by remember { mutableStateOf(false) }
     var showChannelManager by remember { mutableStateOf(false) }
     var showAppSettings by remember { mutableStateOf(false) }
     var showProfiles by remember { mutableStateOf(false) }
@@ -502,21 +503,30 @@ fun JJTVApp() {
         val missing = channels.size - configured
         val logoCount = channels.count { isPlayableHttpUrl(it.logoUrl) }
         cloudStatus = "JJTV catalogue • ${channels.size} total • ${imported.size} HD-labelled IPTV entries (target 900+) • ${logoCount} with logos • ${missing} missing stream URLs. Playback is not yet independently verified."
+        catalogueLoaded = true
     }
 
-    LaunchedEffect(channels) {
-        if (!startupAutoplayHandled && channels.isNotEmpty()) {
-            // Prefer the requested English-language feed specifically. Do not let
-            // the broader "beIN Sports 1" match select the unrelated base channel.
-            val launchChannel = channels.firstOrNull {
-                it.name.contains("beIN Sports English 1", ignoreCase = true) &&
-                    isPlayableHttpUrl(it.streamUrl)
-            } ?: channels.firstOrNull {
-                it.name.contains("beIN Sports English 1", ignoreCase = true)
+    LaunchedEffect(channels, catalogueLoaded, activeChannel) {
+        // Wait for cloud + IPTV enrichment so startup never launches a stale
+        // cached channel object without its newly discovered stream/backup URLs.
+        // A user who manually opens another channel during loading takes priority.
+        if (catalogueLoaded && !startupAutoplayHandled && activeChannel == null && channels.isNotEmpty()) {
+            fun isRequestedBeinEnglishOne(channel: Channel): Boolean {
+                val id = channelKey(channel.name)
+                return id.contains("beinsportsenglish1") ||
+                    id.contains("beinsports1english") ||
+                    id.contains("beinsportenglish1") ||
+                    id.contains("beinsport1english")
             }
 
+            // Require the English 1 identity; never substitute generic beIN Sports 1,
+            // beIN Sports 2, or another regional feed.
+            val launchChannel = channels.firstOrNull {
+                isRequestedBeinEnglishOne(it) && isPlayableHttpUrl(it.streamUrl)
+            } ?: channels.firstOrNull { isRequestedBeinEnglishOne(it) }
+
+            startupAutoplayHandled = true
             if (launchChannel != null) {
-                startupAutoplayHandled = true
                 if (parentalEnabled && launchChannel.category in restrictedCategories && parentalPinHash.isNotBlank()) {
                     pendingChannel = launchChannel
                     pinEntry = ""
@@ -525,10 +535,11 @@ fun JJTVApp() {
                 } else {
                     activeChannel = launchChannel
                 }
+                if (!isPlayableHttpUrl(launchChannel.streamUrl) && launchChannel.alternateStreamUrls.none { isPlayableHttpUrl(it) }) {
+                    cloudStatus = "beIN Sports English 1 is listed, but no playable stream or backup URL is configured yet."
+                }
             } else {
-                // Keep waiting if catalogue sources have not finished loading;
-                // never silently fall back to beIN Sports 1.
-                cloudStatus = "beIN Sports English 1 is not in the current catalogue yet; startup autoplay is waiting for that channel."
+                cloudStatus = "beIN Sports English 1 is not in the current catalogue. Startup autoplay was not replaced with another channel."
             }
         }
     }
