@@ -563,8 +563,14 @@ fun JJTVApp() {
             (query.isBlank() || it.name.contains(query, ignoreCase = true) ||
                 it.category.contains(query, ignoreCase = true))
     }
-    val visible = if (selected == "Favourites") matching.filter { favourites.contains(it.name) } else matching
     val recentChannels = recentNames.mapNotNull { name -> channels.find { it.name == name } }
+    val visible = when (selected) {
+        "Favourites" -> matching.filter { favourites.contains(it.name) }
+        "History" -> recentChannels.filter { channel ->
+            query.isBlank() || channel.name.contains(query, ignoreCase = true)
+        }
+        else -> matching
+    }
 
     fun openChannel(channel: Channel) {
         recentNames = (listOf(channel.name) + recentNames.filterNot { it == channel.name }).take(10)
@@ -679,6 +685,7 @@ fun JJTVApp() {
                                 when (selected) {
                                     "Live TV" -> "LIVE TELEVISION"
                                     "Favourites" -> "YOUR FAVOURITES"
+                                    "History" -> "RECENTLY WATCHED"
                                     else -> "EXPLORE $selected"
                                 },
                                 color = Gold, fontSize = 12.sp, letterSpacing = 2.sp,
@@ -688,6 +695,7 @@ fun JJTVApp() {
                                 when (selected) {
                                     "Live TV" -> "Find something live."
                                     "Favourites" -> "Your personal lineup."
+                                    "History" -> "Continue watching channels you opened recently."
                                     "Movies" -> "Discover movies and cinema channels."
                                     "Sports" -> "Follow the action across sports."
                                     "News" -> "Stay connected to the world."
@@ -704,9 +712,16 @@ fun JJTVApp() {
                     if (visible.isEmpty()) {
                         item {
                             EmptyState(
-                                if (selected == "Favourites") "No favourites yet" else "No matching channels",
-                                if (selected == "Favourites") "Tap the star on a channel to save it here."
-                                else "Try another search or category."
+                                when (selected) {
+                                    "Favourites" -> "No favourites yet"
+                                    "History" -> "Nothing watched yet"
+                                    else -> "No matching channels"
+                                },
+                                when (selected) {
+                                    "Favourites" -> "Tap the star on a channel to save it here."
+                                    "History" -> "Channels you play will appear here for quick access."
+                                    else -> "Try another search or category."
+                                }
                             )
                         }
                     } else {
@@ -744,7 +759,7 @@ fun JJTVApp() {
             BottomDock(selected = selected, wide = wide, onSelect = { tab ->
                 when (tab) {
                     "Home" -> { selected = "Home"; category = "All"; query = "" }
-                    "Guide" -> showGuide = true
+                    "History" -> { selected = "History"; category = "All"; query = "" }
                     "Favourites" -> { selected = "Favourites"; category = "All"; query = "" }
                     "Library" -> { selected = "Library"; category = "All"; query = "" }
                     "Profile" -> showProfiles = true
@@ -902,7 +917,7 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit, onSearch: () -
 
 @Composable
 private fun BottomDock(selected: String, wide: Boolean, onSelect: (String) -> Unit) {
-    val tabs = listOf("Home", "Guide", "Favourites", "Library", "Profile")
+    val tabs = listOf("Home", "History", "Favourites", "Library", "Profile")
     Row(
         Modifier.fillMaxWidth().background(Color(0xFF02060D))
             .padding(horizontal = if (wide) 28.dp else 10.dp, vertical = 9.dp),
@@ -912,6 +927,7 @@ private fun BottomDock(selected: String, wide: Boolean, onSelect: (String) -> Un
         tabs.forEach { tab ->
             val active = when (tab) {
                 "Home" -> selected == "Home"
+                "History" -> selected == "History"
                 "Favourites" -> selected == "Favourites"
                 "Library" -> selected == "Library"
                 else -> false
@@ -926,7 +942,7 @@ private fun BottomDock(selected: String, wide: Boolean, onSelect: (String) -> Un
             ) {
                 Text(when (tab) {
                     "Home" -> "⌂"
-                    "Guide" -> "▦"
+                    "History" -> "◷"
                     "Favourites" -> "♡"
                     "Library" -> "▣"
                     else -> "♙"
