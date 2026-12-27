@@ -115,6 +115,16 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
 
 private fun channelKey(value: String): String = value.lowercase().replace(Regex("[^a-z0-9]+"), "")
 
+private fun isTanzaniaChannel(channel: Channel): Boolean {
+    val country = channel.country?.trim()?.lowercase().orEmpty()
+    if (country in setOf("tz", "tza", "tanzania", "united republic of tanzania")) return true
+    val source = channel.sourceUrl?.lowercase().orEmpty()
+    if (source.contains("/countries/tz.m3u") || source.contains("/streams/tz.m3u")) return true
+    val identity = listOf(channel.name, channel.description, channel.sourceName).joinToString(" ").lowercase()
+    return Regex("\\b(tbc\\s*[12]?|itv\\s*tanzania|azam\\s*tv|clouds\\s*tv|wasafi\\s*tv|star\\s*tv\\s*tanzania|mwananchi\\s*tv|dodoma\\s*tv|ibn\\s*tv(?:\\s*africa)?|mahaasin\\s*tv|tanzania\\s*safari\\s*channel)\\b")
+        .containsMatchIn(identity)
+}
+
 private fun countryFlag(country: String?): String {
     val value = country?.trim().orEmpty()
     if (value.isBlank()) return "🌍"
@@ -179,7 +189,6 @@ private fun addMissingChannelLogos(channels: List<Channel>, logos: Map<String, S
     }
 
 private val thirdPartyPlaylists = listOf(
-    "https://iptv-org.github.io/iptv/countries/tz.m3u",
     "https://iptv-org.github.io/iptv/regions/afr.m3u",
     "https://iptv-org.github.io/iptv/categories/news.m3u",
     "https://iptv-org.github.io/iptv/categories/movies.m3u",
@@ -219,7 +228,8 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                 }
                 category = normaliseChannelCategory(attrs["group-title"].orEmpty())
                 logo = attrs["tvg-logo"]?.takeIf { isPlayableHttpUrl(it) }
-                country = attrs["tvg-country"]?.takeIf { it.isNotBlank() }
+                country = (attrs["tvg-country"]?.takeIf { it.isNotBlank() }
+                    ?: attrs["tvg-id"]?.takeIf { Regex("(?i)(?:^|\\.)tz(?:@|$)").containsMatchIn(it) }?.let { "TZ" })
                 quality = Regex("(?i)\\b(4k|2160p|1080p|720p|480p|hd|sd)\\b")
                     .find(name)?.value?.uppercase()
             }
@@ -415,7 +425,7 @@ fun JJTVApp() {
                         item.optString("sourceName").takeIf { it.isNotBlank() },
                         item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
                         item.optString("quality").takeIf { it.isNotBlank() })
-                }
+                }.filterNot { isTanzaniaChannel(it) }
             } catch (_: Exception) { emptyList() }
         })
     }
@@ -466,7 +476,9 @@ fun JJTVApp() {
         }
         // Also retain playlist entries not already represented by the cloud catalogue.
         val additional = imported.filterNot { channelKey(it.name) in cloudNames }
-        val merged = (enrichedCloud + additional).distinctBy { channelKey(it.name) }
+        val merged = (enrichedCloud + additional)
+            .filterNot { isTanzaniaChannel(it) }
+            .distinctBy { channelKey(it.name) }
         val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
         channels = addMissingChannelLogos(merged, logos)
 
