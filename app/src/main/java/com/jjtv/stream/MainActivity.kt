@@ -230,12 +230,17 @@ private fun addMissingChannelLogos(channels: List<Channel>, logos: Map<String, S
     }
 
 private val thirdPartyPlaylists = listOf(
-    "https://iptv-org.github.io/iptv/countries/tz.m3u",
+    // Broadcaster and genre feeds; no country-specific Tanzania playlist.
     "https://iptv-org.github.io/iptv/regions/afr.m3u",
+    "https://iptv-org.github.io/iptv/languages/eng.m3u",
+    "https://iptv-org.github.io/iptv/languages/swa.m3u",
     "https://iptv-org.github.io/iptv/categories/news.m3u",
     "https://iptv-org.github.io/iptv/categories/movies.m3u",
     "https://iptv-org.github.io/iptv/categories/sports.m3u",
-    "https://iptv-org.github.io/iptv/categories/music.m3u"
+    "https://iptv-org.github.io/iptv/categories/music.m3u",
+    "https://iptv-org.github.io/iptv/categories/entertainment.m3u",
+    "https://iptv-org.github.io/iptv/categories/documentary.m3u",
+    "https://iptv-org.github.io/iptv/categories/kids.m3u"
 )
 
 private fun normaliseChannelCategory(value: String): String {
@@ -249,6 +254,13 @@ private fun normaliseChannelCategory(value: String): String {
         "entertainment" in label || "series" in label -> "Entertainment"
         else -> value.trim().ifBlank { "General" }
     }
+}
+
+private fun isTanzaniaChannel(name: String, country: String?, source: String): Boolean {
+    val identity = "$name ${country.orEmpty()} $source".lowercase()
+    return Regex("\\b(tz|tza|tanzania|united republic of tanzania)\\b").containsMatchIn(identity) ||
+        Regex("\\b(tbc\\s*[12]?|itv\\s*tanzania|azam\\s*tv|clouds\\s*tv|wasafi\\s*tv|star\\s*tv\\s*tanzania|mwananchi\\s*tv|dodoma\\s*tv)\\b").containsMatchIn(identity) ||
+        Regex("/(countries|channels)/tz\\.m3u", RegexOption.IGNORE_CASE).containsMatchIn(source)
 }
 
 private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
@@ -275,7 +287,7 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                     .find(name)?.value?.uppercase()
             }
             line.isNotBlank() && !line.startsWith("#") -> {
-                if (name.isNotBlank() && isPlayableHttpUrl(line)) {
+                if (name.isNotBlank() && isPlayableHttpUrl(line) && !isTanzaniaChannel(name, country, playlistUrl)) {
                     result += Channel(
                         name = name.replace(Regex("\\s*\\((?:4K|2160P|1080P|720P|480P|HD|SD)\\)\\s*$", RegexOption.IGNORE_CASE), "").trim(),
                         category = category,
