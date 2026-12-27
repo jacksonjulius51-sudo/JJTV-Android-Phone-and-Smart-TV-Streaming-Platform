@@ -63,7 +63,7 @@ private val GoldDeep = Color(0xFFD99A28)
 private val Muted = Color(0xFFAAB9CC)
 private val White = Color(0xFFF7F8FC)
 
-data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null, val channelId: String? = null)
+data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null, val channelId: String? = null, val alternateStreamUrls: List<String> = emptyList())
 
 private fun isPlayableHttpUrl(value: String?): Boolean {
     if (value.isNullOrBlank()) return false
@@ -106,7 +106,8 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
                 sourceName = item.optString("sourceName").takeIf { it.isNotBlank() },
                 sourceUrl = item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
                 quality = item.optString("quality").takeIf { it.isNotBlank() },
-                channelId = item.optString("id").takeIf { it.isNotBlank() }
+                channelId = item.optString("id").takeIf { it.isNotBlank() },
+                alternateStreamUrls = (item.optJSONArray("alternateStreamUrls")?.let { urls -> (0 until urls.length()).map { urls.optString(it) }.filter { isPlayableHttpUrl(it) } } ?: emptyList())
             )
         }
     } finally {
@@ -266,8 +267,14 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
                 if (connection.responseCode in 200..299) {
                     val body = connection.inputStream.bufferedReader().use { it.readText() }
                     parseM3uChannels(body, playlist).forEach { channel ->
-                        val key = channel.name.lowercase()
-                        if (!all.containsKey(key)) all[key] = channel
+                        val key = channelKey(channel.name)
+                        val existing = all[key]
+                        if (existing == null) all[key] = channel
+                        else {
+                            val alternatives = (existing.alternateStreamUrls + listOfNotNull(channel.streamUrl))
+                                .filter { isPlayableHttpUrl(it) && it != existing.streamUrl }.distinct()
+                            all[key] = existing.copy(alternateStreamUrls = alternatives)
+                        }
                     }
                 }
             } finally { connection.disconnect() }
@@ -422,7 +429,8 @@ fun JJTVApp() {
                         item.optString("sourceName").takeIf { it.isNotBlank() },
                         item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
                         item.optString("quality").takeIf { it.isNotBlank() },
-                        item.optString("channelId").takeIf { it.isNotBlank() })
+                        item.optString("channelId").takeIf { it.isNotBlank() },
+                        (item.optJSONArray("alternateStreamUrls")?.let { urls -> (0 until urls.length()).map { urls.optString(it) }.filter { isPlayableHttpUrl(it) } } ?: emptyList()))
                 }.filterNot { isTanzaniaChannel(it) }
             } catch (_: Exception) { emptyList() }
         })
@@ -468,8 +476,14 @@ fun JJTVApp() {
                     streamUrl = match.streamUrl,
                     sourceName = match.sourceName,
                     sourceUrl = match.sourceUrl,
-                    quality = cloud.quality ?: match.quality
-                ) else cloud
+                    quality = cloud.quality ?: match.quality,
+                    alternateStreamUrls = (cloud.alternateStreamUrls + listOfNotNull(match.streamUrl) + match.alternateStreamUrls)
+                        .filter { isPlayableHttpUrl(it) && it != match.streamUrl && it != cloud.streamUrl }.distinct()
+                ) else cloud.copy(
+                    alternateStreamUrls = (cloud.alternateStreamUrls + importedByName[channelKey(cloud.name)].orEmpty()
+                        .flatMap { listOfNotNull(it.streamUrl) + it.alternateStreamUrls })
+                        .filter { isPlayableHttpUrl(it) && it != cloud.streamUrl }.distinct()
+                )
             }
         }
         // Also retain playlist entries not already represented by the cloud catalogue.
@@ -532,6 +546,7 @@ fun JJTVApp() {
                 put("sourceName", channel.sourceName ?: ""); put("sourceUrl", channel.sourceUrl ?: "")
                 put("quality", channel.quality ?: "")
                 put("channelId", channel.channelId ?: "")
+                put("alternateStreamUrls", org.json.JSONArray(channel.alternateStreamUrls))
             })
         }
         preferences.edit().putString("channels_v1", array.toString()).apply()
@@ -1233,7 +1248,13 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
+    val primaryStreamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
+    val streamCandidates = remember(channel) {
+        (listOfNotNull(primaryStreamUrl) + channel.alternateStreamUrls).filter { isPlayableHttpUrl(it) }.distinct()
+    }
+    var failoverIndex by remember(channel) { mutableIntStateOf(0) }
+    var currentStreamUrl by remember(channel) { mutableStateOf(streamCandidates.firstOrNull()) }
+    val streamUrl = currentStreamUrl
     val recoveryScope = rememberCoroutineScope()
     var compact by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
@@ -1285,8 +1306,12 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     }
 
     fun retryCurrentStream(resetAttempts: Boolean = false) {
+        if (resetAttempts) {
+            retryAttempt = 0
+            failoverIndex = 0
+            currentStreamUrl = streamCandidates.firstOrNull()
+        }
         if (player == null || streamUrl == null) return
-        if (resetAttempts) retryAttempt = 0
         isRecovering = true
         playbackError = "Reconnecting to live broadcast…"
         recoveryScope.launch {
@@ -1351,9 +1376,15 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                             playbackError = "Reconnect failed: ${retryError.javaClass.simpleName}: ${retryError.message.orEmpty()}"
                         }
                     }
+                } else if (failoverIndex + 1 < streamCandidates.size) {
+                    failoverIndex += 1
+                    retryAttempt = 0
+                    isRecovering = true
+                    playbackError = "Primary feed failed. Switching to backup ${failoverIndex + 1}/${streamCandidates.size - 1}…"
+                    currentStreamUrl = streamCandidates[failoverIndex]
                 } else {
                     isRecovering = false
-                    playbackError = "${error.errorCodeName}: ${error.message.orEmpty()}"
+                    playbackError = "${error.errorCodeName}: ${error.message.orEmpty()} • ${streamCandidates.size} feed(s) tried"
                 }
             }
 
