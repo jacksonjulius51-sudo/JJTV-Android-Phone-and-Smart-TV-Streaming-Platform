@@ -232,9 +232,79 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
 }
 
 class MainActivity : ComponentActivity() {
+    private lateinit var crashFile: java.io.File
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { JJTVApp() }
+        crashFile = java.io.File(filesDir, "jjtv-last-crash.txt")
+        val previousCrash = try {
+            crashFile.takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) { null }
+
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                crashFile.writeText(android.util.Log.getStackTraceString(error))
+            } catch (_: Exception) { }
+            previousHandler?.uncaughtException(thread, error)
+        }
+
+        setContent {
+            var report by remember { mutableStateOf(previousCrash) }
+            if (report != null) {
+                CrashReportScreen(
+                    report = report.orEmpty(),
+                    onRetry = {
+                        try { crashFile.delete() } catch (_: Exception) { }
+                        report = null
+                    }
+                )
+            } else {
+                JJTVApp()
+            }
+        }
+    }
+}
+
+@Composable
+private fun CrashReportScreen(report: String, onRetry: () -> Unit) {
+    val context = LocalContext.current
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = Gold, background = Navy, surface = Panel, onBackground = White, onSurface = White
+    )) {
+        Column(
+            Modifier.fillMaxSize().background(Navy).statusBarsPadding().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("JJTV CRASH REPORT", color = Gold, fontSize = 23.sp, fontWeight = FontWeight.Black)
+            Text(
+                "JJTV saved the technical error from its previous launch. Share this report so the crash can be fixed.",
+                color = White
+            )
+            Surface(color = Panel, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Text(
+                    report.take(18000),
+                    color = Muted,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(12.dp).verticalScroll(rememberScrollState())
+                )
+            }
+            Button(
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "JJTV Android crash report")
+                        putExtra(Intent.EXTRA_TEXT, report.take(18000))
+                    }
+                    context.startActivity(Intent.createChooser(send, "Share JJTV crash report"))
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)
+            ) { Text("SHARE CRASH REPORT") }
+            OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                Text("RETRY JJTV", color = Gold)
+            }
+        }
     }
 }
 
