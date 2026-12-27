@@ -122,6 +122,16 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
 
 private fun channelKey(value: String): String = value.lowercase().replace(Regex("[^a-z0-9]+"), "")
 
+private fun isTanzaniaChannel(channel: Channel): Boolean {
+    val country = channel.country?.trim()?.lowercase().orEmpty()
+    if (country in setOf("tz", "tza", "tanzania", "united republic of tanzania")) return true
+    val source = channel.sourceUrl?.lowercase().orEmpty()
+    if (source.contains("/countries/tz.m3u") || source.contains("/streams/tz.m3u")) return true
+    val identity = listOf(channel.name, channel.description, channel.sourceName).joinToString(" ").lowercase()
+    return Regex("\\b(tbc\\s*[12]?|itv\\s*tanzania|azam\\s*tv|clouds\\s*tv|wasafi\\s*tv|star\\s*tv\\s*tanzania|mwananchi\\s*tv|dodoma\\s*tv|ibn\\s*tv(?:\\s*africa)?|mahaasin\\s*tv|tanzania\\s*safari\\s*channel)\\b")
+        .containsMatchIn(identity)
+}
+
 private fun countryFlag(country: String?): String {
     val value = country?.trim().orEmpty()
     if (value.isBlank()) return "🌍"
@@ -547,7 +557,9 @@ fun JJTVApp() {
         }
         // Also retain playlist entries not already represented by the cloud catalogue.
         val additional = imported.filterNot { channelKey(it.name) in cloudNames }
-        val merged = (enrichedCloud + additional).distinctBy { channelKey(it.name) }
+        val merged = (enrichedCloud + additional)
+            .filterNot { isTanzaniaChannel(it) }
+            .distinctBy { channelKey(it.name) }
         val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
         channels = addMissingChannelLogos(merged, logos)
 
