@@ -258,7 +258,7 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
             val connection = (URL(playlist).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 12000
-                readTimeout = 25000
+                readTimeout = 90000
                 setRequestProperty("User-Agent", "JJTV-Android/1.0")
                 setRequestProperty("Accept", "audio/x-mpegurl, application/vnd.apple.mpegurl, */*")
             }
@@ -482,7 +482,8 @@ fun JJTVApp() {
 
         val configured = channels.count { isPlayableHttpUrl(it.streamUrl) }
         val missing = channels.size - configured
-        cloudStatus = "JJTV catalogue • ${channels.size} channels • ${configured} with stream URLs • ${missing} need a verified stream source."
+        val logoCount = channels.count { isPlayableHttpUrl(it.logoUrl) }
+        cloudStatus = "JJTV catalogue • ${channels.size} total • ${imported.size} HD-labelled IPTV entries (target 900+) • ${logoCount} with logos • ${missing} missing stream URLs. Playback is not yet independently verified."
     }
 
     LaunchedEffect(channels) {
