@@ -202,7 +202,7 @@ export default {
           "SELECT id, plan_id AS planId, customer_ref AS customerRef, customer_email AS customerEmail, amount_minor AS amount, currency, status FROM payment_transactions WHERE tx_ref=?"
         ).bind(txRef).first<{id:number;planId:number;customerRef:string;customerEmail:string;amount:number;currency:string;status:string}>();
         if (!payment || payment.status === "successful" ||
-            Number(tx.amount) < payment.amount || tx.currency !== payment.currency ||
+            Math.round(Number(tx.amount) * (["USD","EUR"].includes(payment.currency) ? 100 : 1)) < payment.amount || tx.currency !== payment.currency ||
             (tx.customer?.email && tx.customer.email.toLowerCase() !== payment.customerEmail.toLowerCase())) {
           return json({ received: true, verified: false }, 200, origin);
         }
@@ -258,7 +258,7 @@ export default {
           "INSERT INTO payment_transactions (subscription_id,plan_id,customer_ref,customer_email,tx_ref,amount_minor,currency,status) VALUES (?,?,?,?,?,?,?,'pending')"
         ).bind(createdSub?.id ?? null, plan.id, body.customerRef.trim(), body.email.trim().toLowerCase(), txRef, plan.amount, plan.currency).run();
         const payload: Record<string, unknown> = {
-          tx_ref: txRef, amount: plan.amount, currency: plan.currency,
+          tx_ref: txRef, amount: plan.amount / (["USD","EUR"].includes(plan.currency) ? 100 : 1), currency: plan.currency,
           redirect_url: new URL("/payment-result", request.url).toString(),
           customer: { email: body.email.trim().toLowerCase(), name: customerName },
           customizations: { title: "JJTV Subscription", description: plan.name },
