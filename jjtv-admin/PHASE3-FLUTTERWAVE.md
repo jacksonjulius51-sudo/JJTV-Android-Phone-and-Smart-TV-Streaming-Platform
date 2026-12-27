@@ -11,6 +11,10 @@ Official references:
 - https://developer.flutterwave.com/docs/webhooks
 - https://developer.flutterwave.com/docs/recurring-payments/payment-plans
 
+## Supported plan currencies
+
+Admin plan pricing supports UGX (Ugandan shilling), KES (Kenyan shilling), TZS (Tanzanian shilling), USD (US dollar), and EUR (euro). Each plan stores its own currency. USD and EUR amounts are stored in minor units (cents); UGX, KES, and TZS are stored in whole currency units. The checkout request converts stored amounts to the major-unit amount expected by Flutterwave, and verification converts back before comparing the paid amount. Flutterwave's current accepted-card-currency list includes these five currencies; merchant account and transaction-specific enablement still apply.
+
 ## Worker configuration
 
 Set these as Cloudflare Worker secrets; never put them in the Android app or repository:
