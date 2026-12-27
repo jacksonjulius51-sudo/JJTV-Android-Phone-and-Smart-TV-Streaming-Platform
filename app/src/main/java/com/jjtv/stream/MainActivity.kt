@@ -924,38 +924,50 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
     var compact by remember { mutableStateOf(false) }
     var playbackError by remember(streamUrl) { mutableStateOf<String?>(null) }
-    val player = remember(streamUrl, quality) {
-        streamUrl?.let { url ->
-            try {
-                ExoPlayer.Builder(context.applicationContext)
-                    .setHandleAudioBecomingNoisy(true)
-                    .build().apply {
-                        val parameters = trackSelectionParameters.buildUpon()
-                        when (quality) {
-                            "Data saver" -> parameters.setMaxVideoSize(854, 480).setMaxVideoBitrate(1_000_000)
-                            "High quality" -> parameters.setMaxVideoSize(1920, 1080)
-                        }
-                        trackSelectionParameters = parameters.build()
-                        addListener(object : androidx.media3.common.Player.Listener {
-                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                playbackError = error.errorCodeName
-                            }
-                            override fun onPlaybackStateChanged(state: Int) {
-                                if (state == androidx.media3.common.Player.STATE_READY) playbackError = null
-                            }
-                        })
-                        setMediaItem(MediaItem.fromUri(url))
-                        prepare()
-                        playWhenReady = true
-                    }
-            } catch (error: Exception) {
-                playbackError = error.message ?: "Unable to initialise the video player."
-                null
-            }
+    val player = remember(streamUrl) {
+        if (streamUrl == null) null else try {
+            ExoPlayer.Builder(context.applicationContext)
+                .setHandleAudioBecomingNoisy(true)
+                .build()
+        } catch (error: Throwable) {
+            playbackError = "Player initialisation failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+            null
         }
     }
+
     DisposableEffect(player) {
-        onDispose { player?.release() }
+        if (player == null) return@DisposableEffect onDispose { }
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                playbackError = "${error.errorCodeName}: ${error.message.orEmpty()}"
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == androidx.media3.common.Player.STATE_READY) playbackError = null
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+
+    LaunchedEffect(player, streamUrl, quality, autoplay) {
+        if (player != null && streamUrl != null) {
+            try {
+                val parameters = player.trackSelectionParameters.buildUpon()
+                when (quality) {
+                    "Data saver" -> parameters.setMaxVideoSize(854, 480).setMaxVideoBitrate(1_000_000)
+                    "High quality" -> parameters.setMaxVideoSize(1920, 1080)
+                }
+                player.trackSelectionParameters = parameters.build()
+                player.setMediaItem(MediaItem.fromUri(streamUrl))
+                player.prepare()
+                player.playWhenReady = autoplay
+            } catch (error: Throwable) {
+                playbackError = "Unable to start stream: ${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+            }
+        }
     }
 
     Column(
@@ -989,6 +1001,7 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                     }
                 },
                 update = { view -> if (view.player !== player) view.player = player },
+                onRelease = { view -> view.player = null },
                 modifier = Modifier.fillMaxWidth().height(if (compact) 64.dp else if (wide) 250.dp else 190.dp)
                     .clip(RoundedCornerShape(18.dp))
             )
@@ -1073,7 +1086,7 @@ private fun ChannelManagerDialog(
                 if (editing == null) {
                     Text("Manage your local channel catalogue", color = Muted, fontSize = 12.sp)
                     if (channels.isEmpty()) Text("No channels added yet.", color = Muted)
-                    channels.forEach { channel ->
+                    channels.take(35).forEach { channel ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(channel.name, color = White, fontWeight = FontWeight.Bold)
@@ -1084,6 +1097,9 @@ private fun ChannelManagerDialog(
                             TextButton(onClick = { onDelete(channel.name) }) { Text("DELETE", color = Color(0xFFFF7777)) }
                         }
                         HorizontalDivider(color = Muted.copy(alpha = .2f))
+                    }
+                    if (channels.size > 35) {
+                        Text("Showing the first 35 of ${channels.size} channels to keep settings responsive. Use search in Live TV to find channels; editing any item here remains available.", color = Muted, fontSize = 10.sp)
                     }
                     Button(onClick = { beginEdit(null) }, colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Navy)) {
                         Text("＋ ADD CHANNEL")
