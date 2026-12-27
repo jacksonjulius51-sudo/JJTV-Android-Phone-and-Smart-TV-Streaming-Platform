@@ -541,7 +541,7 @@ fun JJTVApp() {
                     "Favourites" -> { selected = "Favourites"; category = "All"; query = "" }
                     else -> menuDialog = action
                 }
-            })
+            }, onSearch = { query = "" }, onNotifications = { menuDialog = "Notifications" })
             NavigationBar(selected = selected, onSelect = { tab ->
                 query = ""
                 when (tab) {
@@ -663,6 +663,15 @@ fun JJTVApp() {
                         )
                     }
                 }
+            BottomDock(selected = selected, wide = wide, onSelect = { tab ->
+                when (tab) {
+                    "Home" -> { selected = "Home"; category = "All"; query = "" }
+                    "Guide" -> showGuide = true
+                    "Favourites" -> { selected = "Favourites"; category = "All"; query = "" }
+                    "Library" -> { selected = "Library"; category = "All"; query = "" }
+                    "Profile" -> showProfiles = true
+                }
+            })
         }
         if (showChannelManager) {
             ChannelManagerDialog(
@@ -763,7 +772,7 @@ fun JJTVApp() {
 }
 
 @Composable
-private fun Header(wide: Boolean, onMenuAction: (String) -> Unit) {
+private fun Header(wide: Boolean, onMenuAction: (String) -> Unit, onSearch: () -> Unit, onNotifications: () -> Unit) {
     var menuExpanded by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = if (wide) 34.dp else 22.dp, vertical = 16.dp),
@@ -806,8 +815,46 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit) {
                 Text("PREMIUM", color = Gold, fontSize = 8.sp, letterSpacing = 2.2.sp, fontWeight = FontWeight.Black)
             }
         }
-        Surface(color = Gold.copy(alpha = .14f), shape = RoundedCornerShape(50)) {
-            Text("✦  PREMIUM BETA", color = Gold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+            Text("⌕", color = White, fontSize = 27.sp, modifier = Modifier.clickable { onSearch() }.focusable())
+            Text("♟", color = Gold, fontSize = 20.sp, modifier = Modifier.clickable { onNotifications() }.focusable())
+        }
+    }
+}
+
+@Composable
+private fun BottomDock(selected: String, wide: Boolean, onSelect: (String) -> Unit) {
+    val tabs = listOf("Home", "Guide", "Favourites", "Library", "Profile")
+    Row(
+        Modifier.fillMaxWidth().background(Color(0xFF02060D))
+            .padding(horizontal = if (wide) 28.dp else 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceAround,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEach { tab ->
+            val active = when (tab) {
+                "Home" -> selected == "Home"
+                "Favourites" -> selected == "Favourites"
+                "Library" -> selected == "Library"
+                else -> false
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                    .clickable { onSelect(tab) }.focusable()
+                    .background(if (active) Gold.copy(alpha = .13f) else Color.Transparent)
+                    .padding(horizontal = if (wide) 18.dp else 10.dp, vertical = 5.dp)
+            ) {
+                Text(when (tab) {
+                    "Home" -> "⌂"
+                    "Guide" -> "▦"
+                    "Favourites" -> "♡"
+                    "Library" -> "▣"
+                    else -> "♙"
+                }, color = if (active) Gold else White, fontSize = 22.sp)
+                Text(tab, color = if (active) Gold else Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
