@@ -114,6 +114,31 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
     }
 }
 
+private fun reinstatedBeInChannelEntries(): List<Channel> = listOf(
+    Channel(
+        name = "beIN Sports English 1",
+        category = "Sports",
+        description = "English-language beIN SPORTS channel • stream source not yet verified",
+        streamUrl = null,
+        logoUrl = null,
+        country = "International",
+        sourceName = "beIN SPORTS (official broadcaster)",
+        sourceUrl = "https://www.beinsports.com/",
+        quality = "HD metadata pending verification"
+    ),
+    Channel(
+        name = "beIN Sports English 2",
+        category = "Sports",
+        description = "English-language beIN SPORTS channel • stream source not yet verified",
+        streamUrl = null,
+        logoUrl = null,
+        country = "International",
+        sourceName = "beIN SPORTS (official broadcaster)",
+        sourceUrl = "https://www.beinsports.com/",
+        quality = "HD metadata pending verification"
+    )
+)
+
 private fun channelKey(value: String): String = value.lowercase().replace(Regex("[^a-z0-9]+"), "")
 
 private fun countryFlag(country: String?): String {
@@ -529,7 +554,13 @@ fun JJTVApp() {
         }
         // Also retain playlist entries not already represented by the cloud catalogue.
         val additional = imported.filterNot { channelKey(it.name) in cloudNames }
-        val merged = (enrichedCloud + additional).distinctBy { channelKey(it.name) }
+        // Reinstate the two requested English beIN catalogue records even when
+        // no stream URL is available. They remain metadata-only until an authorised
+        // source is independently verified; never substitute an unrelated feed.
+        val reinstatedBeIn = reinstatedBeInChannelEntries().filterNot { stub ->
+            (enrichedCloud + additional).any { channelKey(it.name) == channelKey(stub.name) }
+        }
+        val merged = (enrichedCloud + additional + reinstatedBeIn).distinctBy { channelKey(it.name) }
         val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
         channels = addMissingChannelLogos(merged, logos)
 
@@ -543,10 +574,8 @@ fun JJTVApp() {
             // Prefer the requested English-language feed specifically. Do not let
             // the broader "beIN Sports 1" match select the unrelated base channel.
             val launchChannel = channels.firstOrNull {
-                it.name.contains("beIN Sports English 1", ignoreCase = true) &&
+                it.name.equals("beIN Sports English 1", ignoreCase = true) &&
                     isPlayableHttpUrl(it.streamUrl)
-            } ?: channels.firstOrNull {
-                it.name.contains("beIN Sports English 1", ignoreCase = true)
             }
 
             if (launchChannel != null) {
@@ -560,9 +589,10 @@ fun JJTVApp() {
                     activeChannel = launchChannel
                 }
             } else {
-                // Keep waiting if catalogue sources have not finished loading;
-                // never silently fall back to beIN Sports 1.
-                cloudStatus = "beIN Sports English 1 is not in the current catalogue yet; startup autoplay is waiting for that channel."
+                // Keep the requested startup channel as the preference, but do not
+                // start an empty player or claim playback while its stream is unverified.
+                // A later catalogue refresh with a verified URL can trigger autoplay.
+                cloudStatus = "beIN Sports English 1 is reinstated in the catalogue; startup autoplay is waiting for an authorised, verified stream."
             }
         }
     }
