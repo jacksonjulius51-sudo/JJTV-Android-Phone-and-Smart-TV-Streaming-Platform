@@ -850,7 +850,7 @@ fun JJTVApp() {
                     Text(when (menuDialog) {
                         "Channel settings" -> "Open channel manager to add, edit or remove channel entries and configure authorised HTTP(S) streams."
                         "App settings" -> "Open app settings to configure playback preferences."
-                        "Admin access" -> "Admin sign-in is not configured yet. No administrator account or remote channel-management service is currently connected."
+                        "Programme guide" -> "Browse programme schedules and channel information when guide data is available."
                         else -> "JJTV support and app information."
                     })
                 },
@@ -892,7 +892,7 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit, onSearch: () -
                     Text("JJTV MENU", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Black,
                         letterSpacing = 1.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
                     listOf("All channels", "News", "Sports", "Entertainment", "Movies", "Favourites",
-                        "Channel settings", "App settings", "Profiles", "Programme guide", "Admin analytics", "Parental controls", "Admin access", "Help & about").forEach { item ->
+                        "Channel settings", "App settings", "Profiles", "Programme guide", "Parental controls", "Help & about").forEach { item ->
                         DropdownMenuItem(
                             text = { Text(item, color = White, fontSize = 14.sp) },
                             onClick = { menuExpanded = false; onMenuAction(item) }
