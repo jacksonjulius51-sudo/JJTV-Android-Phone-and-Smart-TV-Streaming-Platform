@@ -567,21 +567,34 @@ fun JJTVApp() {
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     if (selected == "Home") {
-                        item { HeroBanner(wide = wide, onWatch = { selected = "Live TV" }) }
-                        item { SectionHeading("PICKED FOR $selectedProfile", "Smart picks") }
-                        val suggested = (recentChannels.firstOrNull()?.category?.let { preferred ->
-                            channels.filter { it.category == preferred && it.name != recentChannels.firstOrNull()?.name }
-                        } ?: emptyList()).ifEmpty { channels.filterNot { favourites.contains(it.name) } }.take(5)
-                        if (suggested.isNotEmpty()) {
-                            item { ContinueWatching(suggested, wide, onOpen = { openChannel(it) }) }
+                        item { SectionHeading("YOUR ENTERTAINMENT DESTINATION", "Popular Channels") }
+                        val popular = visible.take(9)
+                        popular.chunked(3).forEach { rowChannels ->
+                            item {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    rowChannels.forEach { channel ->
+                                        PremiumChannelTile(channel, Modifier.weight(1f), wide) { openChannel(channel) }
+                                    }
+                                    repeat(3 - rowChannels.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                        val sportsChannels = channels.filter { it.category.contains("sport", true) || it.category.contains("football", true) }.take(6)
+                        item { SectionHeading("LIVE ACTION", "Sports Arena") }
+                        sportsChannels.chunked(3).forEach { rowChannels ->
+                            item {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    rowChannels.forEach { channel ->
+                                        PremiumChannelTile(channel, Modifier.weight(1f), wide) { openChannel(channel) }
+                                    }
+                                    repeat(3 - rowChannels.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
                         }
                         if (recentChannels.isNotEmpty()) {
-                            item { SectionHeading("YOUR VIEWING HISTORY", "Continue watching") }
+                            item { SectionHeading("PICK UP WHERE YOU LEFT OFF", "Continue Watching") }
                             item { ContinueWatching(recentChannels, wide, onOpen = { openChannel(it) }) }
                         }
-                        item { SectionHeading("EXPLORE YOUR WORLD", "Browse by category") }
-                        item { CategoryRow(categories, category, wide) { category = it } }
-                        item { SectionHeading("ON YOUR SCREEN", "Featured channels") }
                     } else {
                         item {
                             Text(
@@ -786,8 +799,11 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit) {
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("JJTV", color = Gold, fontSize = if (wide) 38.sp else 32.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
-                Text("YOUR WORLD. ONE SCREEN.", color = Muted, fontSize = 9.sp, letterSpacing = 2.2.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("JJTV", color = Gold, fontSize = if (wide) 36.sp else 30.sp, fontWeight = FontWeight.Black, letterSpacing = (-1).sp)
+                    Text("2.0", color = GoldDeep, fontSize = if (wide) 20.sp else 17.sp, fontWeight = FontWeight.Bold)
+                }
+                Text("PREMIUM", color = Gold, fontSize = 8.sp, letterSpacing = 2.2.sp, fontWeight = FontWeight.Black)
             }
         }
         Surface(color = Gold.copy(alpha = .14f), shape = RoundedCornerShape(50)) {
@@ -798,7 +814,7 @@ private fun Header(wide: Boolean, onMenuAction: (String) -> Unit) {
 
 @Composable
 private fun NavigationBar(selected: String, onSelect: (String) -> Unit, wide: Boolean) {
-    val tabs = listOf("Home", "Live TV", "Movies", "Sports", "News", "Music", "Favourites", "Guide")
+    val tabs = listOf("Live TV", "Movies", "Sports", "News")
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = if (wide) 26.dp else 14.dp, vertical = 4.dp),
@@ -815,15 +831,11 @@ private fun NavigationBar(selected: String, onSelect: (String) -> Unit, wide: Bo
             ) {
                 Text(
                     text = when (tab) {
-                        "Home" -> "⌂  Home"
-                        "Live TV" -> "◉  Live TV"
-                        "Movies" -> "▣  Movies"
-                        "Sports" -> "🏆  Sports"
-                        "News" -> "▤  News"
-                        "Music" -> "♫  Music"
-                        "Guide" -> "▦  Guide"
-                        "Favourites" -> "☆  Favourites"
-                        else -> "JJTV"
+                        "Live TV" -> "Live TV"
+                        "Movies" -> "Movies"
+                        "Sports" -> "Sports"
+                        "News" -> "News"
+                        else -> tab
                     },
                     modifier = Modifier.padding(horizontal = if (wide) 20.dp else 15.dp, vertical = if (wide) 15.dp else 13.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -932,6 +944,45 @@ private fun CategoryRow(categories: List<String>, category: String, wide: Boolea
                 Text(item, modifier = Modifier.padding(horizontal = if (wide) 20.dp else 15.dp, vertical = 11.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
+    }
+}
+
+@Composable
+private fun PremiumChannelTile(channel: Channel, modifier: Modifier, wide: Boolean, onPlay: () -> Unit) {
+    Column(
+        modifier.clip(RoundedCornerShape(17.dp))
+            .background(Brush.linearGradient(listOf(PanelLight, Blue, Color(0xFF020914))))
+            .clickable { onPlay() }.focusable()
+            .padding(if (wide) 13.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(1.12f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Brush.linearGradient(listOf(BlueTop, Color(0xFF020914)))),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("▶", color = Gold, fontSize = 27.sp, fontWeight = FontWeight.Black)
+            if (isPlayableHttpUrl(channel.logoUrl)) {
+                AsyncImage(
+                    model = channel.logoUrl,
+                    contentDescription = "${channel.name} logo",
+                    modifier = Modifier.fillMaxSize().padding(9.dp),
+                    contentScale = ContentScale.Fit
+                )
+            }
+            Surface(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp),
+                color = Gold, shape = RoundedCornerShape(5.dp)
+            ) {
+                Text("HD", color = Color(0xFF080B12), fontSize = 9.sp, fontWeight = FontWeight.Black,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+            }
+        }
+        Text(channel.name, color = White, fontSize = if (wide) 13.sp else 10.sp,
+            fontWeight = FontWeight.Bold, maxLines = 2, minLines = 2, lineHeight = 13.sp)
+        Text("${countryFlag(channel.country)}  ${channel.country ?: channel.category}",
+            color = Muted, fontSize = 9.sp, maxLines = 1)
     }
 }
 
