@@ -530,11 +530,11 @@ fun JJTVApp() {
         if (!startupAutoplayHandled && channels.isNotEmpty()) {
             // Start on the English-language Al Jazeera feed when a playable entry
             // is available; otherwise keep waiting rather than choosing an unrelated feed.
+            // Startup autoplay must never select a catalogue entry without a usable stream URL.
+            // Keep waiting while the catalogue is loading or the preferred feed is unavailable.
             val launchChannel = channels.firstOrNull {
                 it.name.contains("Al Jazeera English", ignoreCase = true) &&
                     isPlayableHttpUrl(it.streamUrl)
-            } ?: channels.firstOrNull {
-                it.name.contains("Al Jazeera English", ignoreCase = true)
             }
 
             if (launchChannel != null) {
@@ -548,8 +548,8 @@ fun JJTVApp() {
                     activeChannel = launchChannel
                 }
             } else {
-                // Do not silently substitute a different Al Jazeera service or channel.
-                cloudStatus = "Al Jazeera English is not in the current catalogue yet; startup autoplay is waiting for that channel."
+                // Wait for a playable Al Jazeera English feed; never show an empty player.
+                cloudStatus = "Waiting for a playable Al Jazeera English stream for startup autoplay…"
             }
         }
     }
