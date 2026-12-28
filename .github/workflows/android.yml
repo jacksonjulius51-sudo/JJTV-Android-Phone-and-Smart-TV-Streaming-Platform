@@ -23,13 +23,21 @@ jobs:
           gradle-version: "8.9"
       - name: Run JVM unit tests
         run: gradle :app:testDebugUnitTest
-      - name: Build debug APK
+      - name: Build Viewer debug APK
         run: gradle :app:assembleDebug
-      - name: Upload debug APK
+      - name: Build separate Admin debug APK
+        run: gradle :admin:assembleDebug
+      - name: Upload Viewer debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: JJTV-debug-apk
+          name: JJTV-viewer-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Upload Admin debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JJTV-admin-debug-apk
+          path: admin/build/outputs/apk/debug/admin-debug.apk
           if-no-files-found: error
 
   android-instrumentation:

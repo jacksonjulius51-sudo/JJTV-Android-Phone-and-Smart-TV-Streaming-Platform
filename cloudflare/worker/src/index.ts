@@ -1,6 +1,10 @@
+import { authenticateAdmin, bootstrapAdmin, loginAdmin } from "./admin-auth";
+import { handleAdminManagement } from "./admin-management";
+
 export interface Env {
   DB: D1Database;
-  ADMIN_API_TOKEN: string;
+  ADMIN_JWT_SECRET?: string;
+  ADMIN_BOOTSTRAP_TOKEN?: string;
   ALLOWED_ORIGIN?: string;
 }
 
@@ -21,10 +25,19 @@ const json = (data: unknown, status = 200, origin = "*") =>
       "cache-control": "no-store",
       "access-control-allow-origin": origin,
       "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
-      "access-control-allow-headers": "Content-Type,Authorization",
+      "access-control-allow-headers": "Content-Type,Authorization,X-Admin-Bootstrap-Token",
       "vary": "Origin",
     },
   });
+
+function withCors(response: Response, origin: string): Response {
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", origin);
+  headers.set("access-control-allow-methods", "GET,POST,PATCH,OPTIONS");
+  headers.set("access-control-allow-headers", "Content-Type,Authorization,X-Admin-Bootstrap-Token");
+  headers.set("vary", "Origin");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 function validHttpUrl(value: unknown): value is string {
   if (typeof value !== "string") return false;
@@ -137,9 +150,8 @@ async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown
   return [...channels.values()];
 }
 
-function isAdmin(request: Request, env: Env): boolean {
-  const supplied = request.headers.get("authorization") ?? "";
-  return supplied === `Bearer ${env.ADMIN_API_TOKEN}` && env.ADMIN_API_TOKEN.length >= 32;
+async function isAdmin(request: Request, env: Env) {
+  return authenticateAdmin(request, env);
 }
 
 export default {
@@ -151,21 +163,38 @@ export default {
         headers: {
           "access-control-allow-origin": origin,
           "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
-          "access-control-allow-headers": "Content-Type,Authorization",
+          "access-control-allow-headers": "Content-Type,Authorization,X-Admin-Bootstrap-Token",
           "access-control-max-age": "86400",
         },
       });
     }
 
     try {
+      const adminManagement = await handleAdminManagement(request, env);
+      if (adminManagement) return withCors(adminManagement, origin);
+
       if (url.pathname === "/api/health" && request.method === "GET") {
         await env.DB.prepare("SELECT 1").first();
         return json({ service: "JJTV API", status: "ok" }, 200, origin);
       }
 
+      if (url.pathname === "/api/admin/auth/bootstrap" && request.method === "POST") {
+        return withCors(await bootstrapAdmin(request, env), origin);
+      }
+
+      if (url.pathname === "/api/admin/auth/login" && request.method === "POST") {
+        return withCors(await loginAdmin(request, env), origin);
+      }
+
+      if (url.pathname === "/api/admin/auth/me" && request.method === "GET") {
+        const admin = await isAdmin(request, env);
+        if (!admin) return json({ error: "Unauthorized" }, 401, origin);
+        return json({ admin: { id: admin.sub, email: admin.email, role: admin.role }, expiresAt: admin.exp }, 200, origin);
+      }
+
       if (url.pathname === "/api/channels" && request.method === "GET") {
         const { results } = await env.DB.prepare(
-          "SELECT id, name, category, stream_url AS streamUrl, logo_url AS logoUrl, language FROM channels WHERE is_active = 1 ORDER BY name"
+          "SELECT id, name, category, stream_url AS streamUrl, logo_url AS logoUrl, language FROM channels WHERE is_active = 1 ORDER BY sort_order, name"
         ).all();
         const saved = (results ?? []) as Array<Record<string, unknown>>;
         // A fresh/empty D1 database must not make the whole viewer appear empty.
@@ -186,7 +215,11 @@ export default {
       }
 
       if (url.pathname === "/api/admin/channels" && request.method === "POST") {
-        if (!isAdmin(request, env)) return json({ error: "Unauthorized" }, 401, origin);
+        const admin = await isAdmin(request, env);
+        if (!admin) return json({ error: "Unauthorized" }, 401, origin);
+        if (!["super_admin", "admin", "catalogue_manager"].includes(admin.role)) {
+          return json({ error: "Forbidden" }, 403, origin);
+        }
         const body = await request.json() as Partial<ChannelInput>;
         if (!body.name?.trim() || !body.category?.trim() || !validHttpUrl(body.streamUrl)) {
           return json({ error: "name, category and a valid HTTP(S) streamUrl are required" }, 400, origin);
@@ -201,7 +234,11 @@ export default {
       }
 
       if (url.pathname === "/api/admin/channels" && request.method === "PATCH") {
-        if (!isAdmin(request, env)) return json({ error: "Unauthorized" }, 401, origin);
+        const admin = await isAdmin(request, env);
+        if (!admin) return json({ error: "Unauthorized" }, 401, origin);
+        if (!["super_admin", "admin", "catalogue_manager"].includes(admin.role)) {
+          return json({ error: "Forbidden" }, 403, origin);
+        }
         const body = await request.json() as { id?: number; isActive?: boolean };
         if (!Number.isInteger(body.id) || typeof body.isActive !== "boolean") {
           return json({ error: "A numeric id and boolean isActive are required" }, 400, origin);
