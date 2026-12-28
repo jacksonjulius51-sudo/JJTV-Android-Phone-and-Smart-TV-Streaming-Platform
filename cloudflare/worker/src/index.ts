@@ -194,7 +194,7 @@ export default {
 
       if (url.pathname === "/api/channels" && request.method === "GET") {
         const { results } = await env.DB.prepare(
-          "SELECT id, name, category, stream_url AS streamUrl, logo_url AS logoUrl, language FROM channels WHERE is_active = 1 ORDER BY name"
+          "SELECT id, name, category, stream_url AS streamUrl, logo_url AS logoUrl, language FROM channels WHERE is_active = 1 ORDER BY sort_order, name"
         ).all();
         const saved = (results ?? []) as Array<Record<string, unknown>>;
         // A fresh/empty D1 database must not make the whole viewer appear empty.
