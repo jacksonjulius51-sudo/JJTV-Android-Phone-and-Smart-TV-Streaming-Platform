@@ -528,13 +528,13 @@ fun JJTVApp() {
 
     LaunchedEffect(channels) {
         if (!startupAutoplayHandled && channels.isNotEmpty()) {
-            // Prefer the requested English-language feed specifically. Do not let
-            // the broader "beIN Sports 1" match select the unrelated base channel.
+            // Start on the English-language Al Jazeera feed when a playable entry
+            // is available; otherwise keep waiting rather than choosing an unrelated feed.
             val launchChannel = channels.firstOrNull {
-                it.name.contains("beIN Sports English 1", ignoreCase = true) &&
+                it.name.contains("Al Jazeera English", ignoreCase = true) &&
                     isPlayableHttpUrl(it.streamUrl)
             } ?: channels.firstOrNull {
-                it.name.contains("beIN Sports English 1", ignoreCase = true)
+                it.name.contains("Al Jazeera English", ignoreCase = true)
             }
 
             if (launchChannel != null) {
@@ -548,9 +548,8 @@ fun JJTVApp() {
                     activeChannel = launchChannel
                 }
             } else {
-                // Keep waiting if catalogue sources have not finished loading;
-                // never silently fall back to beIN Sports 1.
-                cloudStatus = "beIN Sports English 1 is not in the current catalogue yet; startup autoplay is waiting for that channel."
+                // Do not silently substitute a different Al Jazeera service or channel.
+                cloudStatus = "Al Jazeera English is not in the current catalogue yet; startup autoplay is waiting for that channel."
             }
         }
     }
