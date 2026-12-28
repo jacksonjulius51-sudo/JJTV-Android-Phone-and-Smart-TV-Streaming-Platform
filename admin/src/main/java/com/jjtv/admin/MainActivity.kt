@@ -72,7 +72,7 @@ private fun JJTVAdminApp() {
                         Text("Sign out", color = Gold)
                     }
                 }
-                Box(Modifier.weight(1f)) { AdminDashboard() }
+                Box(Modifier.weight(1f)) { AdminDashboard(activeSession) }
             }
         }
     }
@@ -158,7 +158,7 @@ private fun AdminLoginScreen(onSuccess: (AdminLoginResult) -> Unit) {
 }
 
 @Composable
-private fun AdminDashboard() {
+private fun AdminDashboard(session: AdminLoginResult) {
     val sections = listOf(
         AdminSection("Channels", "Catalogue, categories and stream checks", Icons.Default.Tv),
         AdminSection("Subscriptions", "Plans, trials and renewals", Icons.Default.CardMembership),
@@ -208,7 +208,7 @@ private fun AdminDashboard() {
                     }
                 }
                 Spacer(Modifier.height(20.dp))
-                Text("Platform overview", color = Muted, fontSize = 13.sp)
+                if (selected == "Channels") { ChannelManagementScreen(session) }\n                else if (selected == "Subscriptions") { SubscriptionManagementScreen(session) }\n                else {\n                Text("Platform overview", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     MetricCard("Viewers", "—", "Live count", Modifier.weight(1f))
@@ -227,7 +227,7 @@ private fun AdminDashboard() {
                     Spacer(Modifier.height(9.dp))
                 }
                 Spacer(Modifier.height(14.dp))
-                Text("Foundation preview · Live data and secure admin authentication are not connected yet.", color = Muted, fontSize = 11.sp)
+                Text("Secure Admin session active · Management changes are sent to the authenticated API.", color = Muted, fontSize = 11.sp)\n                }
             }
         }
     }
