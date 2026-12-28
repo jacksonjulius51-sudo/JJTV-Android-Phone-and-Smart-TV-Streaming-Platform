@@ -20,6 +20,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Ink = Color(0xFF080D16)
 private val SurfaceDark = Color(0xFF111B2A)
@@ -38,6 +44,121 @@ private data class AdminSection(val title: String, val subtitle: String, val ico
 
 @Composable
 private fun JJTVAdminApp() {
+    var session by remember { mutableStateOf<AdminLoginResult?>(null) }
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Gold,
+            secondary = Blue,
+            background = Ink,
+            surface = SurfaceDark,
+            onBackground = Color.White,
+            onSurface = Color.White
+        )
+    ) {
+        val activeSession = session
+        if (activeSession == null) {
+            AdminLoginScreen(onSuccess = { session = it })
+        } else {
+            Column(Modifier.fillMaxSize().background(Ink)) {
+                Row(
+                    Modifier.fillMaxWidth().background(SurfaceDark).padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("SIGNED IN", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(activeSession.displayName + " · " + activeSession.role, color = Color.White, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = { session = null }) {
+                        Text("Sign out", color = Gold)
+                    }
+                }
+                Box(Modifier.weight(1f)) { AdminDashboard() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminLoginScreen(onSuccess: (AdminLoginResult) -> Unit) {
+    var apiUrl by remember { mutableStateOf(BuildConfig.JJTV_ADMIN_API_BASE_URL) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        Modifier.fillMaxSize().background(Ink).verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("JJTV ADMIN", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+        Spacer(Modifier.height(8.dp))
+        Text("Secure sign in", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text("Use your individual administrator account. Viewer credentials are not accepted here.", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(
+            value = apiUrl,
+            onValueChange = { apiUrl = it; error = null },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("JJTV API HTTPS URL") },
+            placeholder = { Text("https://your-jjtv-api.workers.dev") }
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it; error = null },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            label = { Text("Administrator email") }
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it; error = null },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            label = { Text("Password") }
+        )
+        if (error != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(error.orEmpty(), color = Color(0xFFFF8A80), fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(18.dp))
+        Button(
+            onClick = {
+                error = null
+                busy = true
+                scope.launch {
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            AdminApi.login(apiUrl, email, password)
+                        }
+                        password = ""
+                        onSuccess(result)
+                    } catch (failure: Exception) {
+                        error = failure.message ?: "Unable to sign in. Check the API URL and connection."
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+            enabled = !busy && apiUrl.isNotBlank() && email.isNotBlank() && password.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (busy) "Signing in…" else "Sign in securely")
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Passwords and access tokens are not written to source code. The current session stays in memory and expires server-side after 30 minutes.", color = Muted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun AdminDashboard() {
     val sections = listOf(
         AdminSection("Channels", "Catalogue, categories and stream checks", Icons.Default.Tv),
         AdminSection("Subscriptions", "Plans, trials and renewals", Icons.Default.CardMembership),
