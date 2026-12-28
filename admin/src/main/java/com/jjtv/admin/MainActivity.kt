@@ -209,7 +209,10 @@ private fun AdminDashboard(session: AdminLoginResult) {
                     }
                 }
                 Spacer(Modifier.height(20.dp))
-                if (selected == "Channels") { ChannelManagementScreen(session) }\n                else if (selected == "Subscriptions") { SubscriptionManagementScreen(session) }\n                else {\n                Text("Platform overview", color = Muted, fontSize = 13.sp)
+                if (selected == "Channels") { ChannelManagementScreen(session) }
+                else if (selected == "Subscriptions") { SubscriptionManagementScreen(session) }
+                else {
+                Text("Platform overview", color = Muted, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     MetricCard("Viewers", "—", "Live count", Modifier.weight(1f))
@@ -228,7 +231,8 @@ private fun AdminDashboard(session: AdminLoginResult) {
                     Spacer(Modifier.height(9.dp))
                 }
                 Spacer(Modifier.height(14.dp))
-                Text("Secure Admin session active · Management changes are sent to the authenticated API.", color = Muted, fontSize = 11.sp)\n                }
+                Text("Secure Admin session active · Management changes are sent to the authenticated API.", color = Muted, fontSize = 11.sp)
+                }
             }
         }
     }
