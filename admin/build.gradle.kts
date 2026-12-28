@@ -14,6 +14,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
+        buildConfigField("String", "JJTV_ADMIN_API_BASE_URL", "\"${providers.gradleProperty("jjtvAdminApiBaseUrl").orElse("").get()}\"")
     }
 
     buildFeatures {
@@ -21,10 +22,6 @@ android {
         buildConfig = true
     }
 
-    val configuredApiUrl = providers.gradleProperty("jjtvAdminApiBaseUrl").orElse("").get()
-    defaultConfig {
-        buildConfigField("String", "JJTV_ADMIN_API_BASE_URL", "\"$configuredApiUrl\"")
-    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
