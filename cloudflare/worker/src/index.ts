@@ -1,4 +1,5 @@
 import { authenticateAdmin, bootstrapAdmin, loginAdmin } from "./admin-auth";
+import { handleAdminManagement } from "./admin-management";
 
 export interface Env {
   DB: D1Database;
@@ -169,6 +170,9 @@ export default {
     }
 
     try {
+      const adminManagement = await handleAdminManagement(request, env);
+      if (adminManagement) return withCors(adminManagement, origin);
+
       if (url.pathname === "/api/health" && request.method === "GET") {
         await env.DB.prepare("SELECT 1").first();
         return json({ service: "JJTV API", status: "ok" }, 200, origin);

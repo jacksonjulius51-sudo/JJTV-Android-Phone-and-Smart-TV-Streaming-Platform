@@ -48,3 +48,8 @@ Do not reuse the old `ADMIN_API_TOKEN`. The API now expects individual signed be
 ## Android integration status
 
 The backend authentication routes are now defined, but the Android Admin UI has not yet been connected to a configured production API URL. Do not assume the Admin app can log in until the Worker secrets and D1 migration are configured and the service is deployed and tested.
+
+
+## Channel and subscription management (Phase 2)
+
+See [ADMIN-MANAGEMENT.md](./ADMIN-MANAGEMENT.md) for the API contract. Apply migration `0003_channel_subscription_management.sql` before enabling the new routes. The endpoints support channel CRUD/soft removal/reordering and subscription plan CRUD/soft deactivation/reordering/channel assignments. The Android management screens remain a separate integration task; do not treat these backend endpoints as deployed.
