@@ -189,8 +189,9 @@ private fun AdminDashboard(session: AdminLoginResult) {
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 Text("JJ", color = Gold, fontWeight = FontWeight.Black, fontSize = 23.sp)
-                listOf(Icons.Default.Dashboard, Icons.Default.Tv, Icons.Default.People, Icons.Default.Settings).forEachIndexed { i, icon ->
-                    Icon(icon, contentDescription = null, tint = if ((i == 0 && selected == "Overview") || (i == 1 && selected == "Channels") || (i == 2 && selected == "Users & devices") || (i == 3 && selected == "System settings")) Gold else Muted, modifier = Modifier.size(23.dp).clickable { selected = listOf("Overview", "Channels", "Users & devices", "System settings")[i] })
+                listOf(Icons.Default.Dashboard, Icons.Default.Tv, Icons.Default.CardMembership, Icons.Default.People, Icons.Default.Settings).forEachIndexed { i, icon ->
+                    val destinations = listOf("Overview", "Channels", "Subscriptions", "Users & devices", "System settings")
+                    Icon(icon, contentDescription = destinations[i], tint = if (selected == destinations[i]) Gold else Muted, modifier = Modifier.size(23.dp).clickable { selected = destinations[i] })
                 }
             }
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp)) {
