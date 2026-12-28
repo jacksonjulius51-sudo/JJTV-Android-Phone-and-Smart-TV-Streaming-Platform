@@ -564,9 +564,7 @@ fun JJTVApp() {
     LaunchedEffect(channels) {
         if (!startupAutoplayHandled && channels.isNotEmpty()) {
             // Preserve the user's selected startup channel: beIN Sports English 1.
-            // is available; otherwise keep waiting rather than choosing an unrelated feed.
-            // Startup autoplay must never select a catalogue entry without a usable stream URL.
-            // Keep waiting while the catalogue is loading or the preferred feed is unavailable.
+            // Keep waiting if its verified stream is unavailable; never substitute an unrelated feed.
             val launchChannel = channels.firstOrNull {
                 val key = channelKey(it.name)
                 (it.name.contains("beIN Sports English 1", ignoreCase = true) ||
@@ -585,7 +583,7 @@ fun JJTVApp() {
                     activeChannel = launchChannel
                 }
             } else {
-                // Wait for a playable Al Jazeera English feed; never show an empty player.
+                // Wait for a playable beIN Sports English 1 feed; never show an empty player.
                 cloudStatus = "Waiting for a playable beIN Sports English 1 stream for startup autoplay…"
             }
         }
