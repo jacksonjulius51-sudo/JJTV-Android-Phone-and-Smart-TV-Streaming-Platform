@@ -46,6 +46,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -1369,15 +1373,28 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     }
     var volume by remember { mutableFloatStateOf(1f) }
     var playbackError by remember(streamUrl) { mutableStateOf<String?>(null) }
+    var trackStatus by remember(streamUrl) { mutableStateOf("Checking audio and video tracks…") }
     var retryAttempt by remember(streamUrl) { mutableIntStateOf(0) }
     var isRecovering by remember(streamUrl) { mutableStateOf(false) }
     var selectedQuality by remember(quality) { mutableStateOf(quality) }
     var pipPlayerView by remember { mutableStateOf<PlayerView?>(null) }
     val maxAutomaticRetries = 3
 
-    val player = remember(streamUrl) {
+    val httpDataSourceFactory = remember(context.applicationContext) {
+        DefaultHttpDataSource.Factory()
+            .setUserAgent("JJTV-Android/1.2 (Media3)")
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(20000)
+            .setAllowCrossProtocolRedirects(true)
+    }
+    val defaultMediaSourceFactory = remember(context.applicationContext, httpDataSourceFactory) {
+        DefaultMediaSourceFactory(context.applicationContext)
+            .setDataSourceFactory(httpDataSourceFactory)
+    }
+    val player = remember(streamUrl, defaultMediaSourceFactory) {
         if (streamUrl == null) null else try {
             ExoPlayer.Builder(context.applicationContext)
+                .setMediaSourceFactory(defaultMediaSourceFactory)
                 .setHandleAudioBecomingNoisy(true)
                 .build()
         } catch (error: Throwable) {
@@ -1518,7 +1535,19 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     DisposableEffect(player, streamUrl) {
         if (player == null) return@DisposableEffect onDispose { }
         val listener = object : androidx.media3.common.Player.Listener {
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                val selectedVideo = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+                val selectedAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+                trackStatus = when {
+                    selectedVideo && selectedAudio -> "Audio + video tracks detected"
+                    selectedAudio && !selectedVideo -> "Audio is available, but no playable video track is selected"
+                    selectedVideo && !selectedAudio -> "Video track detected; audio track is missing"
+                    else -> "No selected audio/video tracks yet"
+                }
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                playbackError = "${error.errorCodeName}: ${error.message.orEmpty()}"
                 if (retryAttempt < maxAutomaticRetries) {
                     retryAttempt += 1
                     val attempt = retryAttempt
@@ -1566,9 +1595,66 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         if (player != null && streamUrl != null) {
             try {
                 applyQuality(quality)
-                player.setMediaItem(MediaItem.fromUri(streamUrl))
+                val parsedPath = try { java.net.URI(streamUrl).path.orEmpty().lowercase() } catch (_: Exception) { "" }
+                val mediaItem = MediaItem.Builder()
+                    .setUri(streamUrl)
+                    .apply {
+                        if (parsedPath.endsWith(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
+                    }
+                    .build()
+                if (parsedPath.endsWith(".m3u8")) {
+                    // Some broadcasters publish incomplete HLS master-playlist codec metadata.
+                    // Disabling chunkless preparation lets Media3 inspect the media segments.
+                    val hlsSource = HlsMediaSource.Factory(httpDataSourceFactory)
+                        .setAllowChunklessPreparation(false)
+                        .createMediaSource(mediaItem)
+                    player.setMediaSource(hlsSource)
+                } else {
+                    player.setMediaItem(mediaItem)
+                }
                 player.prepare()
                 player.playWhenReady = autoplay
+
+                // Detect a live HLS feed that silently remains in BUFFERING after it has played.
+                // Startup buffering is intentionally excluded; recovery is bounded per channel.
+                var hasPlayedOnce = false
+                var bufferingSinceMs = 0L
+                var stallRecoveryCount = 0
+                var stallFailureReported = false
+                while (true) {
+                    delay(1_000L)
+                    if (player.isPlaying) hasPlayedOnce = true
+                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                    val isBufferingLive = hasPlayedOnce &&
+                        player.playWhenReady &&
+                        player.playbackState == androidx.media3.common.Player.STATE_BUFFERING
+                    if (!isBufferingLive) {
+                        bufferingSinceMs = 0L
+                        stallFailureReported = false
+                        continue
+                    }
+                    if (bufferingSinceMs == 0L) bufferingSinceMs = nowMs
+                    if (nowMs - bufferingSinceMs < 15_000L || isRecovering) continue
+
+                    if (stallRecoveryCount < 2) {
+                        stallRecoveryCount += 1
+                        isRecovering = true
+                        playbackError = "Live broadcast stalled. Rejoining the live edge… ($stallRecoveryCount/2)"
+                        bufferingSinceMs = 0L
+                        try {
+                            player.seekToDefaultPosition()
+                            player.prepare()
+                            player.playWhenReady = true
+                        } catch (recoveryError: Throwable) {
+                            isRecovering = false
+                            playbackError = "Live recovery failed: ${recoveryError.javaClass.simpleName}: ${recoveryError.message.orEmpty()}"
+                        }
+                    } else if (!stallFailureReported) {
+                        stallFailureReported = true
+                        isRecovering = false
+                        playbackError = "This channel remained stalled after 2 recovery attempts. Try again or check the source feed."
+                    }
+                }
             } catch (error: Throwable) {
                 playbackError = "Unable to start stream: ${error.javaClass.simpleName}: ${error.message.orEmpty()}"
             }
@@ -1643,6 +1729,9 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                         modifier = Modifier.clickable { showSettings = true }.padding(6.dp))
                 }
             }
+        }
+        if (player != null && showHints && !fullScreen) {
+            Text(trackStatus, color = if (trackStatus.contains("no playable video", true) || trackStatus.contains("missing", true)) Gold else Muted, fontSize = 10.sp)
         }
         if (isRecovering && showHints) {
             Text("JJTV is trying to restore the live broadcast. Your selected channel will not be changed.", color = Gold, fontSize = 11.sp)
