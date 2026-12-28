@@ -64,7 +64,7 @@ private val GoldDeep = Color(0xFFD99A28)
 private val Muted = Color(0xFFAAB9CC)
 private val White = Color(0xFFF7F8FC)
 
-data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null)
+data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null, val alternateStreamUrls: List<String> = emptyList())
 
 private fun isPlayableHttpUrl(value: String?): Boolean {
     if (value.isNullOrBlank()) return false
@@ -106,7 +106,12 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
                 country = item.optString("country").takeIf { it.isNotBlank() },
                 sourceName = item.optString("sourceName").takeIf { it.isNotBlank() },
                 sourceUrl = item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
-                quality = item.optString("quality").takeIf { it.isNotBlank() }
+                quality = item.optString("quality").takeIf { it.isNotBlank() },
+                alternateStreamUrls = item.optJSONArray("alternateStreamUrls")?.let { urls ->
+                    (0 until urls.length()).map { urls.optString(it).trim() }
+                        .filter { isPlayableHttpUrl(it) }
+                        .distinct()
+                }.orEmpty()
             )
         }
     } finally {
@@ -1301,6 +1306,10 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     val context = LocalContext.current
     val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
     val recoveryScope = rememberCoroutineScope()
+    val candidateStreamUrls = remember(channel, streamUrl) {
+        (listOfNotNull(streamUrl) + channel.alternateStreamUrls.filter { isPlayableHttpUrl(it) }).distinct()
+    }
+    var activeStreamIndex by remember(channel) { mutableIntStateOf(0) }
     var compact by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
     var manualLandscape by remember { mutableStateOf<Boolean?>(null) }
@@ -1443,11 +1452,12 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     fun retryCurrentStream(resetAttempts: Boolean = false) {
         if (player == null || streamUrl == null) return
         if (resetAttempts) retryAttempt = 0
+        activeStreamIndex = 0
         isRecovering = true
-        playbackError = "Reconnecting to live broadcast…"
+        playbackError = "Reconnecting to the primary broadcast source…"
         recoveryScope.launch {
             try {
-                player.seekToDefaultPosition()
+                player.setMediaItem(MediaItem.fromUri(streamUrl))
                 player.prepare()
                 player.playWhenReady = true
             } catch (error: Throwable) {
@@ -1485,14 +1495,29 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         if (player == null) return@DisposableEffect onDispose { }
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                if (retryAttempt < maxAutomaticRetries) {
+                if (activeStreamIndex < candidateStreamUrls.lastIndex) {
+                    activeStreamIndex += 1
+                    val nextUrl = candidateStreamUrls[activeStreamIndex]
+                    isRecovering = true
+                    playbackError = "Primary source failed. Trying alternate source ${activeStreamIndex + 1}/${candidateStreamUrls.size}…"
+                    recoveryScope.launch {
+                        try {
+                            player.setMediaItem(MediaItem.fromUri(nextUrl))
+                            player.prepare()
+                            player.playWhenReady = true
+                        } catch (retryError: Throwable) {
+                            isRecovering = false
+                            playbackError = "Alternate source failed: ${retryError.javaClass.simpleName}: ${retryError.message.orEmpty()}"
+                        }
+                    }
+                } else if (retryAttempt < maxAutomaticRetries) {
                     retryAttempt += 1
                     val attempt = retryAttempt
                     isRecovering = true
                     playbackError = if (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                         "Live stream expired. Rejoining live broadcast… ($attempt/$maxAutomaticRetries)"
                     } else {
-                        "Stream interrupted. Reconnecting… ($attempt/$maxAutomaticRetries)"
+                        "All listed sources failed. Retrying current source… ($attempt/$maxAutomaticRetries)"
                     }
                     recoveryScope.launch {
                         if (error.errorCode != androidx.media3.common.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
