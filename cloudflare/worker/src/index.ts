@@ -29,6 +29,15 @@ const json = (data: unknown, status = 200, origin = "*") =>
     },
   });
 
+function withCors(response: Response, origin: string): Response {
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", origin);
+  headers.set("access-control-allow-methods", "GET,POST,PATCH,OPTIONS");
+  headers.set("access-control-allow-headers", "Content-Type,Authorization,X-Admin-Bootstrap-Token");
+  headers.set("vary", "Origin");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 function validHttpUrl(value: unknown): value is string {
   if (typeof value !== "string") return false;
   try {
@@ -166,11 +175,11 @@ export default {
       }
 
       if (url.pathname === "/api/admin/auth/bootstrap" && request.method === "POST") {
-        return bootstrapAdmin(request, env);
+        return withCors(await bootstrapAdmin(request, env), origin);
       }
 
       if (url.pathname === "/api/admin/auth/login" && request.method === "POST") {
-        return loginAdmin(request, env);
+        return withCors(await loginAdmin(request, env), origin);
       }
 
       if (url.pathname === "/api/admin/auth/me" && request.method === "GET") {
