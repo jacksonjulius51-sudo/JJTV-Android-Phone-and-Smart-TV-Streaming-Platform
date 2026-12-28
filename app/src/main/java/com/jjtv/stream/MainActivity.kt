@@ -563,12 +563,12 @@ fun JJTVApp() {
 
     LaunchedEffect(channels) {
         if (!startupAutoplayHandled && channels.isNotEmpty()) {
-            // Start on the English-language Al Jazeera feed when a playable entry
-            // is available; otherwise keep waiting rather than choosing an unrelated feed.
-            // Startup autoplay must never select a catalogue entry without a usable stream URL.
-            // Keep waiting while the catalogue is loading or the preferred feed is unavailable.
+            // Preserve the user's selected startup channel: beIN Sports English 1.
+            // Keep waiting if its verified stream is unavailable; never substitute an unrelated feed.
             val launchChannel = channels.firstOrNull {
-                it.name.contains("Al Jazeera English", ignoreCase = true) &&
+                val key = channelKey(it.name)
+                (it.name.contains("beIN Sports English 1", ignoreCase = true) ||
+                    key == "beinsportsenglish1" || key == "beinsports1english") &&
                     isPlayableHttpUrl(it.streamUrl)
             }
 
@@ -583,8 +583,8 @@ fun JJTVApp() {
                     activeChannel = launchChannel
                 }
             } else {
-                // Wait for a playable Al Jazeera English feed; never show an empty player.
-                cloudStatus = "Waiting for a playable Al Jazeera English stream for startup autoplay…"
+                // Wait for a playable beIN Sports English 1 feed; never show an empty player.
+                cloudStatus = "Waiting for a playable beIN Sports English 1 stream for startup autoplay…"
             }
         }
     }
@@ -657,6 +657,10 @@ fun JJTVApp() {
         else -> matching
     }
 
+    val featuredChannel = channels.firstOrNull {
+        it.name.contains("beIN Sports English 1", ignoreCase = true) && isPlayableHttpUrl(it.streamUrl)
+    } ?: visible.firstOrNull { isPlayableHttpUrl(it.streamUrl) } ?: visible.firstOrNull()
+
     fun openChannel(channel: Channel) {
         recentNames = (listOf(channel.name) + recentNames.filterNot { it == channel.name }).take(10)
         playCount += 1
@@ -715,7 +719,23 @@ fun JJTVApp() {
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (selected == "Home") {
-                        item { SectionHeading("", "International Channels") }
+                        item {
+                            LuxuryHeroBanner(
+                                channel = featuredChannel,
+                                status = cloudStatus,
+                                wide = wide,
+                                onWatch = {
+                                    val target = featuredChannel
+                                    if (target != null) openChannel(target)
+                                    else { selected = "Live TV"; category = "All" }
+                                }
+                            )
+                        }
+                        if (recentChannels.isNotEmpty()) {
+                            item { SectionHeading("YOUR LIBRARY", "Continue Watching") }
+                            item { ContinueWatching(recentChannels, wide) { openChannel(it) } }
+                        }
+                        item { SectionHeading("CURATED FOR YOU", "International Channels") }
                         // Curated international home-screen lineup. Only catalogue
                         // entries with real imported channel records are shown.
                         // International priority order. These names only promote matching
@@ -1125,6 +1145,45 @@ private fun HeroBanner(wide: Boolean, onWatch: () -> Unit) {
             }
         }
         Text("JJ", color = Gold.copy(alpha = .08f), fontSize = if (wide) 150.sp else 120.sp, fontWeight = FontWeight.Black, modifier = Modifier.align(Alignment.BottomEnd))
+    }
+}
+
+@Composable
+private fun LuxuryHeroBanner(channel: Channel?, status: String, wide: Boolean, onWatch: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth()
+            .height(if (wide) 250.dp else 210.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF102F56), Color(0xFF071626), Color(0xFF02060D))))
+            .padding(if (wide) 24.dp else 18.dp)
+    ) {
+        Text("JJ", color = Gold.copy(alpha = .08f), fontSize = if (wide) 150.sp else 118.sp,
+            fontWeight = FontWeight.Black, modifier = Modifier.align(Alignment.BottomEnd))
+        if (channel != null && isPlayableHttpUrl(channel.logoUrl)) {
+            AsyncImage(model = channel.logoUrl, contentDescription = channel.name + " broadcaster logo",
+                modifier = Modifier.align(Alignment.CenterEnd).size(if (wide) 150.dp else 104.dp).padding(8.dp),
+                contentScale = ContentScale.Fit)
+        }
+        Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(if (wide) .72f else .78f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(color = Color(0x33FFC857), shape = RoundedCornerShape(50)) {
+                Text(if (channel != null && isPlayableHttpUrl(channel.streamUrl)) "●  LIVE CHANNEL READY" else "✦  JJTV PREMIUM",
+                    color = Gold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+            }
+            Text(channel?.name ?: "Your world. One screen.", color = White,
+                fontSize = if (wide) 29.sp else 23.sp, fontWeight = FontWeight.Black, maxLines = 2)
+            val detail = if (channel != null && isPlayableHttpUrl(channel.streamUrl))
+                channel.category + "  •  " + (channel.quality ?: "Live") + "  •  " + (channel.country ?: "International")
+            else status
+            Text(detail, color = Muted, fontSize = 10.sp, maxLines = 2)
+            Button(onClick = onWatch, enabled = channel != null,
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF071626),
+                    disabledContainerColor = PanelLight, disabledContentColor = Muted),
+                contentPadding = PaddingValues(horizontal = 17.dp, vertical = 8.dp)) {
+                Text("WATCH LIVE  ›", fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = .6.sp)
+            }
+        }
     }
 }
 
