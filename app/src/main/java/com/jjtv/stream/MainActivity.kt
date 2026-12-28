@@ -229,8 +229,9 @@ private fun addMissingChannelLogos(channels: List<Channel>, logos: Map<String, S
         else channel.copy(logoUrl = logos[channelKey(channel.name)])
     }
 
+// Public catalogue sources. Tanzania-specific feeds remain excluded per the
+// Viewer catalogue scope; Africa and international category playlists are retained.
 private val thirdPartyPlaylists = listOf(
-    "https://iptv-org.github.io/iptv/countries/tz.m3u",
     "https://iptv-org.github.io/iptv/regions/afr.m3u",
     "https://iptv-org.github.io/iptv/categories/news.m3u",
     "https://iptv-org.github.io/iptv/categories/movies.m3u",
@@ -296,29 +297,52 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
 }
 
 private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispatchers.IO) {
+    // GitHub Pages is the primary playlist host. Retry through the repository's
+    // raw-content host so a CDN/edge failure does not empty the whole catalogue.
     val all = linkedMapOf<String, Channel>()
-    thirdPartyPlaylists.forEach { playlist ->
-        try {
-            val connection = (URL(playlist).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 12000
-                readTimeout = 25000
-                setRequestProperty("User-Agent", "JJTV-Android/1.0")
-                setRequestProperty("Accept", "audio/x-mpegurl, application/vnd.apple.mpegurl, */*")
-            }
-            try {
-                if (connection.responseCode in 200..299) {
-                    val body = connection.inputStream.bufferedReader().use { it.readText() }
-                    parseM3uChannels(body, playlist).forEach { channel ->
-                        val key = channel.name.lowercase()
-                        if (!all.containsKey(key)) all[key] = channel
+    val importedLists = kotlinx.coroutines.coroutineScope {
+        thirdPartyPlaylists.map { playlist ->
+            launch {
+                val mirror = playlist.replace(
+                    "https://iptv-org.github.io/iptv/",
+                    "https://raw.githubusercontent.com/iptv-org/iptv/master/"
+                )
+                val candidates = listOf(playlist, mirror)
+                for (source in candidates) {
+                    var connection: HttpURLConnection? = null
+                    try {
+                        connection = (URL(source).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 10000
+                            readTimeout = 20000
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", "JJTV-Android/1.3")
+                            setRequestProperty("Accept", "audio/x-mpegurl, application/vnd.apple.mpegurl, */*")
+                        }
+                        if (connection.responseCode in 200..299) {
+                            val body = connection.inputStream.bufferedReader().use { it.readText() }
+                            val parsed = parseM3uChannels(body, source)
+                            if (parsed.isNotEmpty()) {
+                                synchronized(all) {
+                                    parsed.forEach { channel ->
+                                        val key = channelKey(channel.name)
+                                        if (key.isNotBlank() && !all.containsKey(key)) all[key] = channel
+                                    }
+                                }
+                                break
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // Try the mirror, then allow the other catalogue groups to load.
+                    } finally {
+                        connection?.disconnect()
                     }
                 }
-            } finally { connection.disconnect() }
-        } catch (_: Exception) { /* Continue with the next public playlist. */ }
+            }
+        }.also { jobs -> jobs.forEach { it.join() } }
     }
     val logos = fetchChannelLogos()
-    addMissingChannelLogos(all.values.toList(), logos)
+    addMissingChannelLogos(synchronized(all) { all.values.toList() }, logos)
 }
 
 class MainActivity : ComponentActivity() {
@@ -519,11 +543,22 @@ fun JJTVApp() {
         val additional = imported.filterNot { channelKey(it.name) in cloudNames }
         val merged = (enrichedCloud + additional).distinctBy { channelKey(it.name) }
         val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
-        channels = addMissingChannelLogos(merged, logos)
-
-        val configured = channels.count { isPlayableHttpUrl(it.streamUrl) }
-        val missing = channels.size - configured
-        cloudStatus = "JJTV catalogue • ${channels.size} channels • ${configured} with stream URLs • ${missing} need a verified stream source."
+        val recovered = addMissingChannelLogos(merged, logos)
+        if (recovered.isNotEmpty()) {
+            // Never replace a previously saved catalogue with an empty result from
+            // an unavailable cloud API or blocked public playlist host.
+            channels = recovered
+            val configured = recovered.count { isPlayableHttpUrl(it.streamUrl) }
+            val missing = recovered.size - configured
+            cloudStatus = "JJTV catalogue • ${recovered.size} channels • ${configured} with stream URLs • ${missing} need a verified stream source."
+        } else {
+            val cachedCount = channels.size
+            cloudStatus = if (cachedCount > 0) {
+                "Catalogue sources are temporarily unavailable • showing ${cachedCount} saved channels. Retry when connected."
+            } else {
+                "Unable to load channels right now. Check your connection and retry."
+            }
+        }
     }
 
     LaunchedEffect(channels) {
