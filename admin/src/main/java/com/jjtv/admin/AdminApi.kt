@@ -8,7 +8,8 @@ data class AdminLoginResult(
     val accessToken: String,
     val displayName: String,
     val email: String,
-    val role: String
+    val role: String,
+    val apiBaseUrl: String
 )
 
 object AdminApi {
@@ -46,7 +47,8 @@ object AdminApi {
                 accessToken = token,
                 displayName = admin.optString("displayName", admin.optString("email")),
                 email = admin.optString("email"),
-                role = admin.optString("role")
+                role = admin.optString("role"),
+                apiBaseUrl = normalized
             )
         } finally {
             connection.disconnect()
