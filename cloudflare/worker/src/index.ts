@@ -228,7 +228,7 @@ export default {
       }
 
       if (url.pathname === "/api/admin/channels" && request.method === "PATCH") {
-        if (!isAdmin(request, env)) return json({ error: "Unauthorized" }, 401, origin);
+        if (!(await isAdmin(request, env))) return json({ error: "Unauthorized" }, 401, origin);
         const body = await request.json() as { id?: number; isActive?: boolean };
         if (!Number.isInteger(body.id) || typeof body.isActive !== "boolean") {
           return json({ error: "A numeric id and boolean isActive are required" }, 400, origin);
