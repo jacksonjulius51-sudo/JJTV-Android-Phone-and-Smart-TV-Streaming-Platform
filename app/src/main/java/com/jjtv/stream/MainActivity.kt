@@ -279,9 +279,13 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                     .find(name)?.value?.uppercase()
             }
             line.isNotBlank() && !line.startsWith("#") -> {
-                if (name.isNotBlank() && isPlayableHttpUrl(line)) {
+                val qualityText = listOf(name, quality.orEmpty()).joinToString(" ").uppercase()
+                val explicitResolution = Regex("\\b(2160|1080|720|576|540|480|360|240|144)P?\\b").find(qualityText)
+                val hdTagged = Regex("\\b(4K|UHD|FULL HD|HD)\\b").containsMatchIn(qualityText)
+                val isHd = if (explicitResolution != null) explicitResolution.groupValues[1].toInt() >= 720 else hdTagged
+                if (name.isNotBlank() && isPlayableHttpUrl(line) && isHd) {
                     result += Channel(
-                        name = name.replace(Regex("\\s*\\((?:4K|2160P|1080P|720P|480P|HD|SD)\\)\\s*$", RegexOption.IGNORE_CASE), "").trim(),
+                        name = name.replace(Regex("\\s*\\((?:4K|2160P|1080P|720P|HD)\\)\\s*$", RegexOption.IGNORE_CASE), "").trim(),
                         category = category,
                         description = "Public playlist entry • verify availability in player",
                         streamUrl = line,
@@ -329,7 +333,18 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
                                 synchronized(all) {
                                     parsed.forEach { channel ->
                                         val key = channelKey(channel.name)
-                                        if (key.isNotBlank() && !all.containsKey(key)) all[key] = channel
+                                        if (key.isNotBlank()) {
+                                            val previous = all[key]
+                                            if (previous == null) all[key] = channel
+                                            else {
+                                                val candidates = (previous.alternateStreamUrls + listOfNotNull(previous.streamUrl) +
+                                                    channel.alternateStreamUrls + listOfNotNull(channel.streamUrl))
+                                                    .filter { isPlayableHttpUrl(it) }.distinct()
+                                                all[key] = previous.copy(
+                                                    alternateStreamUrls = candidates.filter { it != previous.streamUrl }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 break
@@ -550,21 +565,20 @@ fun JJTVApp() {
             // Keep the JJTV catalogue as the primary list, but fill missing stream
             // URLs from exact-name matches in the configured public playlists.
             val enrichedCloud = cloudChannels.map { cloud ->
-                if (isPlayableHttpUrl(cloud.streamUrl)) cloud
-                else {
-                    val match = importedByName[channelKey(cloud.name)]?.firstOrNull()
-                    if (match != null) cloud.copy(
-                        streamUrl = match.streamUrl,
-                        sourceName = match.sourceName,
-                        sourceUrl = match.sourceUrl,
-                        quality = cloud.quality ?: match.quality,
-                        alternateStreamUrls = (cloud.alternateStreamUrls + match.alternateStreamUrls + listOfNotNull(match.streamUrl))
-                            .filter { isPlayableHttpUrl(it) && it != match.streamUrl }.distinct()
-                    ) else cloud.copy(
-                        alternateStreamUrls = (cloud.alternateStreamUrls + importedByName[channelKey(cloud.name)].orEmpty()
-                            .flatMap { it.alternateStreamUrls + listOfNotNull(it.streamUrl) })
-                            .filter { isPlayableHttpUrl(it) && it != cloud.streamUrl }.distinct()
+                val candidates = importedByName[channelKey(cloud.name)].orEmpty()
+                    .flatMap { it.alternateStreamUrls + listOfNotNull(it.streamUrl) }
+                    .filter { isPlayableHttpUrl(it) && it != cloud.streamUrl }.distinct()
+                if (!isPlayableHttpUrl(cloud.streamUrl)) {
+                    val primary = candidates.firstOrNull()
+                    cloud.copy(
+                        streamUrl = primary,
+                        sourceName = if (primary != null) "IPTV-org public playlist" else cloud.sourceName,
+                        alternateStreamUrls = (cloud.alternateStreamUrls + candidates.drop(1))
+                            .filter { isPlayableHttpUrl(it) && it != primary }.distinct()
                     )
+                } else {
+                    cloud.copy(alternateStreamUrls = (cloud.alternateStreamUrls + candidates)
+                        .filter { isPlayableHttpUrl(it) && it != cloud.streamUrl }.distinct())
                 }
             }
             // Also retain playlist entries not already represented by the cloud catalogue.
