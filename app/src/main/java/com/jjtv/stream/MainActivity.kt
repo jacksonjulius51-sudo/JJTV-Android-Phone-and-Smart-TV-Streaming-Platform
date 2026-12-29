@@ -519,6 +519,9 @@ fun JJTVApp() {
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
 
     LaunchedEffect(Unit) {
+        // Refresh on launch and then every six hours while JJTV remains open.
+        // Failed/empty network responses never overwrite a non-empty local cache.
+        while (true) {
         cloudStatus = "Checking JJTV catalogue and stream sources…"
         val cloudChannels = try { fetchCloudChannels() } catch (_: Exception) { emptyList() }
         val imported = try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
@@ -563,12 +566,11 @@ fun JJTVApp() {
 
     LaunchedEffect(channels) {
         if (!startupAutoplayHandled && channels.isNotEmpty()) {
-            // Start on the English-language Al Jazeera feed when a playable entry
-            // is available; otherwise keep waiting rather than choosing an unrelated feed.
-            // Startup autoplay must never select a catalogue entry without a usable stream URL.
-            // Keep waiting while the catalogue is loading or the preferred feed is unavailable.
+            // Honour the selected JJTV launch default: beIN Sports English 1.
+            // Do not substitute an unrelated channel if the preferred feed is absent.
             val launchChannel = channels.firstOrNull {
-                it.name.contains("Al Jazeera English", ignoreCase = true) &&
+                (it.name.contains("beIN Sports English 1", ignoreCase = true) ||
+                    it.name.contains("beIN SPORTS 1 ENGLISH", ignoreCase = true)) &&
                     isPlayableHttpUrl(it.streamUrl)
             }
 
@@ -584,7 +586,7 @@ fun JJTVApp() {
                 }
             } else {
                 // Wait for a playable Al Jazeera English feed; never show an empty player.
-                cloudStatus = "Waiting for a playable Al Jazeera English stream for startup autoplay…"
+                cloudStatus = "Waiting for a playable beIN Sports English 1 stream for startup autoplay…"
             }
         }
     }
