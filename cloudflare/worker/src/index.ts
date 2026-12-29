@@ -217,7 +217,18 @@ export default {
         for (const channel of publicChannels) merged.set(channelKey(String(channel.name || "")), channel);
         for (const channel of saved) {
           const key = channelKey(String(channel.name || ""));
-          if (key) merged.set(key, { ...channel, alternateStreamUrls: [] });
+          if (key) {
+            const existing = merged.get(key);
+            merged.set(key, {
+              ...channel,
+              alternateStreamUrls: [
+                ...new Set([
+                  ...((existing?.alternateStreamUrls as string[]) || []),
+                  ...((channel.alternateStreamUrls as string[]) || []),
+                ].filter(value => value && value !== channel.streamUrl)),
+              ],
+            });
+          }
         }
         return json({
           channels: [...merged.values()],
