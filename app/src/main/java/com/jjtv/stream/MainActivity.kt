@@ -367,6 +367,19 @@ class MainActivity : ComponentActivity() {
     private lateinit var crashFile: java.io.File
     var pipMode by mutableStateOf(false)
         private set
+    var requestPipOnLeave: (() -> Unit)? = null
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 8–11 do not support automatic PiP entry via setAutoEnterEnabled.
+        // Enter PiP explicitly when the user leaves JJTV while a live video is playing.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S &&
+            !isInPictureInPictureMode
+        ) {
+            requestPipOnLeave?.invoke()
+        }
+    }
 
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
@@ -1523,6 +1536,31 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         updatePictureInPictureParams()
         onDispose {
             player.removeListener(listener)
+        }
+    }
+
+    // Keep a lifecycle callback for Android 8–11, where automatic PiP entry
+    // is unavailable. Android 12+ uses setAutoEnterEnabled above.
+    DisposableEffect(activity, player) {
+        if (activity == null || player == null ||
+            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+        ) {
+            return@DisposableEffect onDispose { }
+        }
+        val host = activity as? MainActivity
+        if (host == null) return@DisposableEffect onDispose { }
+        host.requestPipOnLeave = {
+            if (player.isPlaying && !host.isInPictureInPictureMode) {
+                try {
+                    host.enterPictureInPictureMode(buildPlayerPipParams())
+                } catch (error: Exception) {
+                    android.util.Log.w("JJTV-PiP", "Could not enter PiP on app leave", error)
+                }
+            }
+        }
+        onDispose {
+            if (host.requestPipOnLeave != null) host.requestPipOnLeave = null
         }
     }
 
