@@ -274,12 +274,14 @@ export default {
         // replacing it with an empty response.
         const cached = await readCachedCatalogue(env);
         let publicChannels = cached?.channels ?? [];
+        let catalogueRefreshedAt = cached?.refreshedAt ?? null;
         if (!cached || Date.now() - cached.refreshedAt >= CATALOGUE_REFRESH_MS) {
           try {
             const refreshed = await refreshAndCacheCatalogue(env);
             if (refreshed > 0) {
               const latest = await readCachedCatalogue(env);
               publicChannels = latest?.channels ?? publicChannels;
+              catalogueRefreshedAt = latest?.refreshedAt ?? catalogueRefreshedAt;
             }
           } catch {
             // Keep the previous successful snapshot when upstream feeds fail.
@@ -307,7 +309,7 @@ export default {
           catalogueSource: saved.length ? "cloud-d1+public-playlists" : "public-playlists-fallback",
           savedChannelCount: saved.length,
           publicPlaylistChannelCount: publicChannels.length,
-          catalogueRefreshedAt: cached?.refreshedAt ? new Date(cached.refreshedAt).toISOString() : null,
+          catalogueRefreshedAt: catalogueRefreshedAt ? new Date(catalogueRefreshedAt).toISOString() : null,
           refreshIntervalHours: 6,
           sources: ["IPTV-org", "Famelack"],
         }, 200, origin);
