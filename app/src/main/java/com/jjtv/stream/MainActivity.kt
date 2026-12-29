@@ -522,44 +522,43 @@ fun JJTVApp() {
         // Refresh on launch and then every six hours while JJTV remains open.
         // Failed/empty network responses never overwrite a non-empty local cache.
         while (true) {
-        cloudStatus = "Checking JJTV catalogue and stream sources…"
-        val cloudChannels = try { fetchCloudChannels() } catch (_: Exception) { emptyList() }
-        val imported = try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
-        val importedByName = imported.groupBy { channelKey(it.name) }
-        val cloudNames = cloudChannels.map { channelKey(it.name) }.toSet()
+            cloudStatus = "Checking JJTV catalogue and stream sources…"
+            val cloudChannels = try { fetchCloudChannels() } catch (_: Exception) { emptyList() }
+            val imported = try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
+            val importedByName = imported.groupBy { channelKey(it.name) }
+            val cloudNames = cloudChannels.map { channelKey(it.name) }.toSet()
 
-        // Keep the JJTV catalogue as the primary list, but fill missing stream
-        // URLs from exact-name matches in the configured public playlists.
-        val enrichedCloud = cloudChannels.map { cloud ->
-            if (isPlayableHttpUrl(cloud.streamUrl)) cloud
-            else {
-                val match = importedByName[channelKey(cloud.name)]?.firstOrNull()
-                if (match != null) cloud.copy(
-                    streamUrl = match.streamUrl,
-                    sourceName = match.sourceName,
-                    sourceUrl = match.sourceUrl,
-                    quality = cloud.quality ?: match.quality
-                ) else cloud
+            // Keep the JJTV catalogue as the primary list, but fill missing stream
+            // URLs from exact-name matches in the configured public playlists.
+            val enrichedCloud = cloudChannels.map { cloud ->
+                if (isPlayableHttpUrl(cloud.streamUrl)) cloud
+                else {
+                    val match = importedByName[channelKey(cloud.name)]?.firstOrNull()
+                    if (match != null) cloud.copy(
+                        streamUrl = match.streamUrl,
+                        sourceName = match.sourceName,
+                        sourceUrl = match.sourceUrl,
+                        quality = cloud.quality ?: match.quality
+                    ) else cloud
+                }
             }
-        }
-        // Also retain playlist entries not already represented by the cloud catalogue.
-        val additional = imported.filterNot { channelKey(it.name) in cloudNames }
-        val merged = (enrichedCloud + additional).distinctBy { channelKey(it.name) }
-        val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
-        val recovered = addMissingChannelLogos(merged, logos)
-        if (recovered.isNotEmpty()) {
-            // Never replace a previously saved catalogue with an empty result from
-            // an unavailable cloud API or blocked public playlist host.
-            channels = recovered
-            val configured = recovered.count { isPlayableHttpUrl(it.streamUrl) }
-            val missing = recovered.size - configured
-            cloudStatus = "JJTV catalogue • ${recovered.size} channels • ${configured} with stream URLs • ${missing} need a verified stream source."
-        } else {
-            val cachedCount = channels.size
-            cloudStatus = if (cachedCount > 0) {
-                "Catalogue sources are temporarily unavailable • showing ${cachedCount} saved channels. Retry when connected."
+            // Also retain playlist entries not already represented by the cloud catalogue.
+            val additional = imported.filterNot { channelKey(it.name) in cloudNames }
+            val merged = (enrichedCloud + additional).distinctBy { channelKey(it.name) }
+            val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
+            val recovered = addMissingChannelLogos(merged, logos)
+            if (recovered.isNotEmpty()) {
+                channels = recovered
+                val configured = recovered.count { isPlayableHttpUrl(it.streamUrl) }
+                val missing = recovered.size - configured
+                cloudStatus = "JJTV catalogue • ${recovered.size} channels • ${configured} with stream URLs • ${missing} need a verified stream source."
             } else {
-                "Unable to load channels right now. Check your connection and retry."
+                val cachedCount = channels.size
+                cloudStatus = if (cachedCount > 0) {
+                    "Catalogue sources are temporarily unavailable • showing ${cachedCount} saved channels. Retry when connected."
+                } else {
+                    "Unable to load channels right now. Check your connection and retry."
+                }
             }
             delay(6 * 60 * 60 * 1000L)
         }
