@@ -54,7 +54,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Run Android launch smoke test on emulator
+      - name: Run Android launch smoke tests on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -62,7 +62,10 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          disable-linux-hw-accel: true
+          # Keep hardware acceleration enabled on GitHub-hosted runners.
+          # Forcing software-only CPU emulation prevented ADB from seeing emulator-5554.
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: gradle :app:connectedDebugAndroidTest
+          script: |
+            adb devices -l
+            gradle :app:connectedDebugAndroidTest :admin:connectedDebugAndroidTest
