@@ -696,22 +696,12 @@ fun JJTVApp() {
         primary = Gold, secondary = GoldDeep, background = Blue, surface = Panel,
         onPrimary = Blue, onBackground = White, onSurface = White
     )) {
-        if (isInPipMode && activeChannel != null) {
-            PlayerPlaceholder(
-                channel = activeChannel!!,
-                wide = wide,
-                autoplay = true,
-                showHints = false,
-                quality = playbackQuality,
-                onBack = { activeChannel = null },
-                pipMode = true
-            )
-        } else {
         Column(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(listOf(Color(0xFF02060D), Blue, Color(0xFF01040A)))
             ).statusBarsPadding()
         ) {
+            if (!isInPipMode) {
             Header(wide, onMenuAction = { action ->
                 when (action) {
                     "All channels" -> { selected = "Live TV"; category = "All"; query = "" }
@@ -736,6 +726,7 @@ fun JJTVApp() {
                 }
             }, wide = wide)
             if (showSearchBox) SearchBox(query = query, onQuery = { query = it }, onVoice = { startVoiceSearch() })
+            }
             // The single primary player is fixed above the scrolling catalogue.
             // Channel browsing scrolls independently; playback never moves off-screen.
             activeChannel?.let { channel ->
@@ -745,9 +736,11 @@ fun JJTVApp() {
                     autoplay = true,
                     showHints = showPlaybackHints,
                     quality = playbackQuality,
-                    onBack = { activeChannel = null }
+                    onBack = { activeChannel = null },
+                    pipMode = isInPipMode
                 )
             }
+            if (!isInPipMode) {
             LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(start = if (wide) 34.dp else 20.dp, end = if (wide) 34.dp else 20.dp, top = 12.dp, bottom = 18.dp),
@@ -917,7 +910,7 @@ fun JJTVApp() {
                     "Profile" -> showProfiles = true
                 }
             })
-        }
+            }
         }
         if (showChannelManager) {
             ChannelManagerDialog(
