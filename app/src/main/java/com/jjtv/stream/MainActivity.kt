@@ -350,9 +350,20 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
 
 class MainActivity : ComponentActivity() {
     private lateinit var crashFile: java.io.File
+    var pipMode by mutableStateOf(false)
+        private set
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipMode = isInPictureInPictureMode
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pipMode = isInPictureInPictureMode
         crashFile = java.io.File(filesDir, "jjtv-last-crash.txt")
         val previousCrash = try {
             crashFile.takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() }
@@ -428,6 +439,8 @@ private fun CrashReportScreen(report: String, onRetry: () -> Unit) {
 @Composable
 fun JJTVApp() {
     val context = LocalContext.current
+    val hostActivity = remember(context) { context.findActivity() as? MainActivity }
+    val isInPipMode = hostActivity?.pipMode == true
     val preferences = remember { context.getSharedPreferences("jjtv_user_data", android.content.Context.MODE_PRIVATE) }
     var selected by remember { mutableStateOf("Home") }
     var showSearchBox by remember { mutableStateOf(false) }
@@ -683,6 +696,17 @@ fun JJTVApp() {
         primary = Gold, secondary = GoldDeep, background = Blue, surface = Panel,
         onPrimary = Blue, onBackground = White, onSurface = White
     )) {
+        if (isInPipMode && activeChannel != null) {
+            PlayerPlaceholder(
+                channel = activeChannel!!,
+                wide = wide,
+                autoplay = true,
+                showHints = false,
+                quality = playbackQuality,
+                onBack = { activeChannel = null },
+                pipMode = true
+            )
+        } else {
         Column(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(listOf(Color(0xFF02060D), Blue, Color(0xFF01040A)))
@@ -893,6 +917,7 @@ fun JJTVApp() {
                     "Profile" -> showProfiles = true
                 }
             })
+        }
         }
         if (showChannelManager) {
             ChannelManagerDialog(
@@ -1346,7 +1371,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
-private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
+private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit, pipMode: Boolean = false) {
     val context = LocalContext.current
     val streamCandidates = remember(channel) {
         (listOfNotNull(channel.streamUrl) + channel.alternateStreamUrls)
@@ -1642,6 +1667,11 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
+    if (pipMode) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            VideoSurface(Modifier.fillMaxSize())
+        }
+    } else {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = if (wide) 34.dp else 20.dp)
             .padding(top = 8.dp, bottom = 4.dp),
@@ -1693,7 +1723,8 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
-    if (fullScreen && player != null) {
+    }
+    if (!pipMode && fullScreen && player != null) {
         Dialog(onDismissRequest = { fullScreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 VideoSurface(Modifier.fillMaxSize())
