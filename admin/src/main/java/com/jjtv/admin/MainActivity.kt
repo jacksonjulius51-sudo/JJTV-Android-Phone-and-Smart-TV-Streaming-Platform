@@ -81,7 +81,7 @@ private fun JJTVAdminApp() {
 @Composable
 private fun AdminLoginScreen(onSuccess: (AdminLoginResult) -> Unit) {
     var apiUrl by remember { mutableStateOf(BuildConfig.JJTV_ADMIN_API_BASE_URL) }
-    var email by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("jacksonjulius51@gmail.com") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
