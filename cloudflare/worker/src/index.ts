@@ -114,7 +114,7 @@ async function getFamelackBackupStreams(): Promise<Map<string, string[]>> {
       const streams = Array.isArray(sources.streams) ? sources.streams : [];
       const valid = streams.filter((value): value is string =>
         typeof value === "string" && validHttpUrl(value) &&
-        !/(^|\\.)(youtube\\.com|youtu\\.be|youtube-nocookie\\.com)$/i.test(new URL(value).hostname)
+        !/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(new URL(value).hostname)
       );
       if (!valid.length) continue;
       const key = channelKey(name);
