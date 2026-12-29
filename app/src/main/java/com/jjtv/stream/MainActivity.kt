@@ -561,6 +561,7 @@ fun JJTVApp() {
             } else {
                 "Unable to load channels right now. Check your connection and retry."
             }
+            delay(6 * 60 * 60 * 1000L)
         }
     }
 
