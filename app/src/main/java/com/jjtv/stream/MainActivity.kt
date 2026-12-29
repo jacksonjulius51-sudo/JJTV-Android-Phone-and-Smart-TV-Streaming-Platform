@@ -1643,31 +1643,38 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
+    // Retain one PlayerView instance across normal/fullscreen/PiP layout changes.
+    // Recreating PlayerView while PiP is entered can detach the video surface and leave audio only.
+    val retainedPlayerView = remember(player, context) {
+        player?.let { exo ->
+            PlayerView(context).apply {
+                this.player = exo
+                useController = true
+                controllerAutoShow = true
+                controllerHideOnTouch = true
+                setShowSubtitleButton(true)
+            }
+        }
+    }
+
     @Composable
     fun VideoSurface(modifier: Modifier) {
-        if (player == null) {
+        val view = retainedPlayerView
+        if (player == null || view == null) {
             Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
                 Text("STREAM NOT CONFIGURED", color = Gold, fontWeight = FontWeight.Bold)
             }
         } else {
             AndroidView(
-                factory = { viewContext ->
-                    PlayerView(viewContext).apply {
-                        this.player = player
-                        useController = true
-                        controllerAutoShow = true
-                        controllerHideOnTouch = true
-                        setShowSubtitleButton(true)
-                        pipPlayerView = this
-                    }
+                factory = { view },
+                update = { attachedView ->
+                    if (attachedView.player !== player) attachedView.player = player
+                    pipPlayerView = attachedView
                 },
-                update = { view ->
-                    if (view.player !== player) view.player = player
-                    pipPlayerView = view
-                },
-                onRelease = { view ->
-                    if (pipPlayerView === view) pipPlayerView = null
-                    view.player = null
+                onRelease = { releasedView ->
+                    if (pipPlayerView === releasedView) pipPlayerView = null
+                    // Do not clear the ExoPlayer binding here: the same view is reused
+                    // when Compose moves between the fullscreen and PiP presentation.
                 },
                 modifier = modifier
             )
