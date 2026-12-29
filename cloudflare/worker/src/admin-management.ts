@@ -91,5 +91,5 @@ export async function handleAdminManagement(request: Request, env: AdminEnv): Pr
     if(ops.length)await db.batch(ops);
     return reply({reordered:ops.length});
   }
-  return reply({error:"Method not allowed"},405);
+  return null;
 }
