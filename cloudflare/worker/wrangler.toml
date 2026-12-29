@@ -11,3 +11,6 @@ migrations_dir = "migrations"
 [vars]
 # Set ALLOWED_ORIGIN to the exact admin/app web origin when known.
 ALLOWED_ORIGIN = "*"
+
+[triggers]
+crons = ["0 */6 * * *"]

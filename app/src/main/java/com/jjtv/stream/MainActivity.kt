@@ -64,7 +64,7 @@ private val GoldDeep = Color(0xFFD99A28)
 private val Muted = Color(0xFFAAB9CC)
 private val White = Color(0xFFF7F8FC)
 
-data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null)
+data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null, val alternateStreamUrls: List<String> = emptyList())
 
 private fun isPlayableHttpUrl(value: String?): Boolean {
     if (value.isNullOrBlank()) return false
@@ -106,7 +106,10 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
                 country = item.optString("country").takeIf { it.isNotBlank() },
                 sourceName = item.optString("sourceName").takeIf { it.isNotBlank() },
                 sourceUrl = item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
-                quality = item.optString("quality").takeIf { it.isNotBlank() }
+                quality = item.optString("quality").takeIf { it.isNotBlank() },
+                alternateStreamUrls = item.optJSONArray("alternateStreamUrls")?.let { backups ->
+                    (0 until backups.length()).map { backups.optString(it) }.filter { isPlayableHttpUrl(it) }.distinct()
+                } ?: emptyList()
             )
         }
     } finally {
@@ -276,9 +279,13 @@ private fun parseM3uChannels(text: String, playlistUrl: String): List<Channel> {
                     .find(name)?.value?.uppercase()
             }
             line.isNotBlank() && !line.startsWith("#") -> {
-                if (name.isNotBlank() && isPlayableHttpUrl(line)) {
+                val qualityText = listOf(name, quality.orEmpty()).joinToString(" ").uppercase()
+                val explicitResolution = Regex("\\b(2160|1080|720|576|540|480|360|240|144)P?\\b").find(qualityText)
+                val hdTagged = Regex("\\b(4K|UHD|FULL HD|HD)\\b").containsMatchIn(qualityText)
+                val isHd = if (explicitResolution != null) explicitResolution.groupValues[1].toInt() >= 720 else hdTagged
+                if (name.isNotBlank() && isPlayableHttpUrl(line) && isHd) {
                     result += Channel(
-                        name = name.replace(Regex("\\s*\\((?:4K|2160P|1080P|720P|480P|HD|SD)\\)\\s*$", RegexOption.IGNORE_CASE), "").trim(),
+                        name = name.replace(Regex("\\s*\\((?:4K|2160P|1080P|720P|HD)\\)\\s*$", RegexOption.IGNORE_CASE), "").trim(),
                         category = category,
                         description = "Public playlist entry • verify availability in player",
                         streamUrl = line,
@@ -326,7 +333,18 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
                                 synchronized(all) {
                                     parsed.forEach { channel ->
                                         val key = channelKey(channel.name)
-                                        if (key.isNotBlank() && !all.containsKey(key)) all[key] = channel
+                                        if (key.isNotBlank()) {
+                                            val previous = all[key]
+                                            if (previous == null) all[key] = channel
+                                            else {
+                                                val candidates = (previous.alternateStreamUrls + listOfNotNull(previous.streamUrl) +
+                                                    channel.alternateStreamUrls + listOfNotNull(channel.streamUrl))
+                                                    .filter { isPlayableHttpUrl(it) }.distinct()
+                                                all[key] = previous.copy(
+                                                    alternateStreamUrls = candidates.filter { it != previous.streamUrl }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 break
@@ -347,9 +365,33 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
 
 class MainActivity : ComponentActivity() {
     private lateinit var crashFile: java.io.File
+    var pipMode by mutableStateOf(false)
+        private set
+    var requestPipOnLeave: (() -> Unit)? = null
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 8–11 do not support automatic PiP entry via setAutoEnterEnabled.
+        // Enter PiP explicitly when the user leaves JJTV while a live video is playing.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S &&
+            !isInPictureInPictureMode
+        ) {
+            requestPipOnLeave?.invoke()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipMode = isInPictureInPictureMode
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pipMode = isInPictureInPictureMode
         crashFile = java.io.File(filesDir, "jjtv-last-crash.txt")
         val previousCrash = try {
             crashFile.takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() }
@@ -425,6 +467,8 @@ private fun CrashReportScreen(report: String, onRetry: () -> Unit) {
 @Composable
 fun JJTVApp() {
     val context = LocalContext.current
+    val hostActivity = remember(context) { context.findActivity() as? MainActivity }
+    val isInPipMode = hostActivity?.pipMode == true
     val preferences = remember { context.getSharedPreferences("jjtv_user_data", android.content.Context.MODE_PRIVATE) }
     var selected by remember { mutableStateOf("Home") }
     var showSearchBox by remember { mutableStateOf(false) }
@@ -489,7 +533,10 @@ fun JJTVApp() {
                         item.optString("country").takeIf { it.isNotBlank() },
                         item.optString("sourceName").takeIf { it.isNotBlank() },
                         item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
-                        item.optString("quality").takeIf { it.isNotBlank() })
+                        item.optString("quality").takeIf { it.isNotBlank() },
+                        item.optJSONArray("alternateStreamUrls")?.let { backups ->
+                            (0 until backups.length()).map { backups.optString(it) }.filter { isPlayableHttpUrl(it) }.distinct()
+                        } ?: emptyList())
                 }
             } catch (_: Exception) { emptyList() }
         })
@@ -519,56 +566,63 @@ fun JJTVApp() {
     val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 700
 
     LaunchedEffect(Unit) {
-        cloudStatus = "Checking JJTV catalogue and stream sources…"
-        val cloudChannels = try { fetchCloudChannels() } catch (_: Exception) { emptyList() }
-        val imported = try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
-        val importedByName = imported.groupBy { channelKey(it.name) }
-        val cloudNames = cloudChannels.map { channelKey(it.name) }.toSet()
+        // Refresh on launch and then every six hours while JJTV remains open.
+        // Failed/empty network responses never overwrite a non-empty local cache.
+        while (true) {
+            cloudStatus = "Checking JJTV catalogue and stream sources…"
+            val cloudChannels = try { fetchCloudChannels() } catch (_: Exception) { emptyList() }
+            val imported = try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
+            val importedByName = imported.groupBy { channelKey(it.name) }
+            val cloudNames = cloudChannels.map { channelKey(it.name) }.toSet()
 
-        // Keep the JJTV catalogue as the primary list, but fill missing stream
-        // URLs from exact-name matches in the configured public playlists.
-        val enrichedCloud = cloudChannels.map { cloud ->
-            if (isPlayableHttpUrl(cloud.streamUrl)) cloud
-            else {
-                val match = importedByName[channelKey(cloud.name)]?.firstOrNull()
-                if (match != null) cloud.copy(
-                    streamUrl = match.streamUrl,
-                    sourceName = match.sourceName,
-                    sourceUrl = match.sourceUrl,
-                    quality = cloud.quality ?: match.quality
-                ) else cloud
+            // Keep the JJTV catalogue as the primary list, but fill missing stream
+            // URLs from exact-name matches in the configured public playlists.
+            val enrichedCloud = cloudChannels.map { cloud ->
+                val candidates = importedByName[channelKey(cloud.name)].orEmpty()
+                    .flatMap { it.alternateStreamUrls + listOfNotNull(it.streamUrl) }
+                    .filter { isPlayableHttpUrl(it) && it != cloud.streamUrl }.distinct()
+                if (!isPlayableHttpUrl(cloud.streamUrl)) {
+                    val primary = candidates.firstOrNull()
+                    cloud.copy(
+                        streamUrl = primary,
+                        sourceName = if (primary != null) "IPTV-org public playlist" else cloud.sourceName,
+                        alternateStreamUrls = (cloud.alternateStreamUrls + candidates.drop(1))
+                            .filter { isPlayableHttpUrl(it) && it != primary }.distinct()
+                    )
+                } else {
+                    cloud.copy(alternateStreamUrls = (cloud.alternateStreamUrls + candidates)
+                        .filter { isPlayableHttpUrl(it) && it != cloud.streamUrl }.distinct())
+                }
             }
-        }
-        // Also retain playlist entries not already represented by the cloud catalogue.
-        val additional = imported.filterNot { channelKey(it.name) in cloudNames }
-        val merged = (enrichedCloud + additional).distinctBy { channelKey(it.name) }
-        val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
-        val recovered = addMissingChannelLogos(merged, logos)
-        if (recovered.isNotEmpty()) {
-            // Never replace a previously saved catalogue with an empty result from
-            // an unavailable cloud API or blocked public playlist host.
-            channels = recovered
-            val configured = recovered.count { isPlayableHttpUrl(it.streamUrl) }
-            val missing = recovered.size - configured
-            cloudStatus = "JJTV catalogue • ${recovered.size} channels • ${configured} with stream URLs • ${missing} need a verified stream source."
-        } else {
-            val cachedCount = channels.size
-            cloudStatus = if (cachedCount > 0) {
-                "Catalogue sources are temporarily unavailable • showing ${cachedCount} saved channels. Retry when connected."
+            // Also retain playlist entries not already represented by the cloud catalogue.
+            val additional = imported.filterNot { channelKey(it.name) in cloudNames }
+            val merged = (enrichedCloud + additional).distinctBy { channelKey(it.name) }
+            val logos = try { fetchChannelLogos() } catch (_: Exception) { emptyMap() }
+            val recovered = addMissingChannelLogos(merged, logos)
+            if (recovered.isNotEmpty()) {
+                channels = recovered
+                val configured = recovered.count { isPlayableHttpUrl(it.streamUrl) }
+                val missing = recovered.size - configured
+                cloudStatus = "JJTV catalogue • ${recovered.size} channels • ${configured} with stream URLs • ${missing} need a verified stream source."
             } else {
-                "Unable to load channels right now. Check your connection and retry."
+                val cachedCount = channels.size
+                cloudStatus = if (cachedCount > 0) {
+                    "Catalogue sources are temporarily unavailable • showing ${cachedCount} saved channels. Retry when connected."
+                } else {
+                    "Unable to load channels right now. Check your connection and retry."
+                }
             }
+            delay(6 * 60 * 60 * 1000L)
         }
     }
 
     LaunchedEffect(channels) {
         if (!startupAutoplayHandled && channels.isNotEmpty()) {
-            // Start on the English-language Al Jazeera feed when a playable entry
-            // is available; otherwise keep waiting rather than choosing an unrelated feed.
-            // Startup autoplay must never select a catalogue entry without a usable stream URL.
-            // Keep waiting while the catalogue is loading or the preferred feed is unavailable.
+            // Honour the selected JJTV launch default: beIN Sports English 1.
+            // Do not substitute an unrelated channel if the preferred feed is absent.
             val launchChannel = channels.firstOrNull {
-                it.name.contains("Al Jazeera English", ignoreCase = true) &&
+                (it.name.contains("beIN Sports English 1", ignoreCase = true) ||
+                    it.name.contains("beIN SPORTS 1 ENGLISH", ignoreCase = true)) &&
                     isPlayableHttpUrl(it.streamUrl)
             }
 
@@ -584,7 +638,7 @@ fun JJTVApp() {
                 }
             } else {
                 // Wait for a playable Al Jazeera English feed; never show an empty player.
-                cloudStatus = "Waiting for a playable Al Jazeera English stream for startup autoplay…"
+                cloudStatus = "Waiting for a playable beIN Sports English 1 stream for startup autoplay…"
             }
         }
     }
@@ -605,6 +659,7 @@ fun JJTVApp() {
                 put("logoUrl", channel.logoUrl ?: ""); put("country", channel.country ?: "")
                 put("sourceName", channel.sourceName ?: ""); put("sourceUrl", channel.sourceUrl ?: "")
                 put("quality", channel.quality ?: "")
+                put("alternateStreamUrls", org.json.JSONArray(channel.alternateStreamUrls))
             })
         }
         preferences.edit().putString("channels_v1", array.toString()).apply()
@@ -673,6 +728,7 @@ fun JJTVApp() {
                 Brush.verticalGradient(listOf(Color(0xFF02060D), Blue, Color(0xFF01040A)))
             ).statusBarsPadding()
         ) {
+            if (!isInPipMode) {
             Header(wide, onMenuAction = { action ->
                 when (action) {
                     "All channels" -> { selected = "Live TV"; category = "All"; query = "" }
@@ -697,6 +753,7 @@ fun JJTVApp() {
                 }
             }, wide = wide)
             if (showSearchBox) SearchBox(query = query, onQuery = { query = it }, onVoice = { startVoiceSearch() })
+            }
             // The single primary player is fixed above the scrolling catalogue.
             // Channel browsing scrolls independently; playback never moves off-screen.
             activeChannel?.let { channel ->
@@ -706,9 +763,11 @@ fun JJTVApp() {
                     autoplay = true,
                     showHints = showPlaybackHints,
                     quality = playbackQuality,
-                    onBack = { activeChannel = null }
+                    onBack = { activeChannel = null },
+                    pipMode = isInPipMode
                 )
             }
+            if (!isInPipMode) {
             LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(start = if (wide) 34.dp else 20.dp, end = if (wide) 34.dp else 20.dp, top = 12.dp, bottom = 18.dp),
@@ -878,6 +937,7 @@ fun JJTVApp() {
                     "Profile" -> showProfiles = true
                 }
             })
+            }
         }
         if (showChannelManager) {
             ChannelManagerDialog(
@@ -1331,9 +1391,14 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
-private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
+private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit, pipMode: Boolean = false) {
     val context = LocalContext.current
-    val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
+    val streamCandidates = remember(channel) {
+        (listOfNotNull(channel.streamUrl) + channel.alternateStreamUrls)
+            .filter { isPlayableHttpUrl(it) }.distinct()
+    }
+    val streamUrl = streamCandidates.firstOrNull()
+    var activeStreamIndex by remember(channel) { mutableIntStateOf(0) }
     val recoveryScope = rememberCoroutineScope()
     var compact by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
@@ -1474,6 +1539,31 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
+    // Keep a lifecycle callback for Android 8–11, where automatic PiP entry
+    // is unavailable. Android 12+ uses setAutoEnterEnabled above.
+    DisposableEffect(activity, player) {
+        if (activity == null || player == null ||
+            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+        ) {
+            return@DisposableEffect onDispose { }
+        }
+        val host = activity as? MainActivity
+        if (host == null) return@DisposableEffect onDispose { }
+        host.requestPipOnLeave = {
+            if (player.isPlaying && !host.isInPictureInPictureMode) {
+                try {
+                    host.enterPictureInPictureMode(buildPlayerPipParams())
+                } catch (error: Exception) {
+                    android.util.Log.w("JJTV-PiP", "Could not enter PiP on app leave", error)
+                }
+            }
+        }
+        onDispose {
+            if (host.requestPipOnLeave != null) host.requestPipOnLeave = null
+        }
+    }
+
     fun retryCurrentStream(resetAttempts: Boolean = false) {
         if (player == null || streamUrl == null) return
         if (resetAttempts) retryAttempt = 0
@@ -1519,7 +1609,22 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         if (player == null) return@DisposableEffect onDispose { }
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                if (retryAttempt < maxAutomaticRetries) {
+                if (retryAttempt >= maxAutomaticRetries && activeStreamIndex < streamCandidates.lastIndex) {
+                    activeStreamIndex += 1
+                    retryAttempt = 0
+                    isRecovering = true
+                    playbackError = "Primary stream failed. Trying backup ${activeStreamIndex + 1}/${streamCandidates.size}…"
+                    recoveryScope.launch {
+                        try {
+                            player.setMediaItem(MediaItem.fromUri(streamCandidates[activeStreamIndex]))
+                            player.prepare()
+                            player.playWhenReady = true
+                        } catch (retryError: Throwable) {
+                            isRecovering = false
+                            playbackError = "Backup stream failed: ${retryError.javaClass.simpleName}: ${retryError.message.orEmpty()}"
+                        }
+                    }
+                } else if (retryAttempt < maxAutomaticRetries) {
                     retryAttempt += 1
                     val attempt = retryAttempt
                     isRecovering = true
@@ -1566,7 +1671,8 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         if (player != null && streamUrl != null) {
             try {
                 applyQuality(quality)
-                player.setMediaItem(MediaItem.fromUri(streamUrl))
+                activeStreamIndex = 0
+                player.setMediaItem(MediaItem.fromUri(streamCandidates.firstOrNull() ?: streamUrl))
                 player.prepare()
                 player.playWhenReady = autoplay
             } catch (error: Throwable) {
@@ -1575,37 +1681,49 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
+    // Retain one PlayerView instance across normal/fullscreen/PiP layout changes.
+    // Recreating PlayerView while PiP is entered can detach the video surface and leave audio only.
+    val retainedPlayerView = remember(player, context) {
+        player?.let { exo ->
+            PlayerView(context).apply {
+                this.player = exo
+                useController = true
+                controllerAutoShow = true
+                controllerHideOnTouch = true
+                setShowSubtitleButton(true)
+            }
+        }
+    }
+
     @Composable
     fun VideoSurface(modifier: Modifier) {
-        if (player == null) {
+        val view = retainedPlayerView
+        if (player == null || view == null) {
             Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
                 Text("STREAM NOT CONFIGURED", color = Gold, fontWeight = FontWeight.Bold)
             }
         } else {
             AndroidView(
-                factory = { viewContext ->
-                    PlayerView(viewContext).apply {
-                        this.player = player
-                        useController = true
-                        controllerAutoShow = true
-                        controllerHideOnTouch = true
-                        setShowSubtitleButton(true)
-                        pipPlayerView = this
-                    }
+                factory = { view },
+                update = { attachedView ->
+                    if (attachedView.player !== player) attachedView.player = player
+                    pipPlayerView = attachedView
                 },
-                update = { view ->
-                    if (view.player !== player) view.player = player
-                    pipPlayerView = view
-                },
-                onRelease = { view ->
-                    if (pipPlayerView === view) pipPlayerView = null
-                    view.player = null
+                onRelease = { releasedView ->
+                    if (pipPlayerView === releasedView) pipPlayerView = null
+                    // Do not clear the ExoPlayer binding here: the same view is reused
+                    // when Compose moves between the fullscreen and PiP presentation.
                 },
                 modifier = modifier
             )
         }
     }
 
+    if (pipMode) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            VideoSurface(Modifier.fillMaxSize())
+        }
+    } else {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = if (wide) 34.dp else 20.dp)
             .padding(top = 8.dp, bottom = 4.dp),
@@ -1657,7 +1775,8 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
-    if (fullScreen && player != null) {
+    }
+    if (!pipMode && fullScreen && player != null) {
         Dialog(onDismissRequest = { fullScreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 VideoSurface(Modifier.fillMaxSize())

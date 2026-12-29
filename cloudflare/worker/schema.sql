@@ -39,3 +39,9 @@ CREATE TABLE IF NOT EXISTS programmes (
 
 CREATE INDEX IF NOT EXISTS idx_programmes_channel_start
   ON programmes (channel_id, starts_at);
+
+CREATE TABLE IF NOT EXISTS catalogue_cache (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  payload TEXT NOT NULL,
+  refreshed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

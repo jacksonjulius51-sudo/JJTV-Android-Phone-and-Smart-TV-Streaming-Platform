@@ -1,7 +1,11 @@
 name: Android CI
+
+concurrency:
+  group: jjtv-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "fix/jjtv-catalogue-recovery-2026-12-29", "fix/jjtv-playback-pip-recovery-2026-12-29" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -33,7 +37,12 @@ jobs:
           if-no-files-found: error
 
   android-instrumentation:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
+    # Current Android Emulator/QEMU requires an explicit opt-in when the
+    # runner disables KVM acceleration. Without this, QEMU exits immediately
+    # with: "Software CPU emulation (-accel off) is not supported."
+    env:
+      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,6 +64,54 @@ jobs:
           profile: pixel_2
           disable-animations: true
           disable-linux-hw-accel: true
-          emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: gradle :app:connectedDebugAndroidTest
+          emulator-boot-timeout: 1800
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          # The emulator action runs each script line in its own POSIX shell.
+          # It has already waited for boot, so avoid a multi-line shell control block.
+          script: |
+            adb wait-for-device
+            test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1"
+            gradle :app:connectedDebugAndroidTest
+
+  worker-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate Cloudflare Worker bundle
+        working-directory: cloudflare/worker
+        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.toml
+
+  deploy-cloudflare-worker:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, android-instrumentation, worker-validation]
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Apply JJTV D1 migrations
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        working-directory: cloudflare/worker
+        run: npx wrangler d1 migrations apply jjtv-production --remote --config wrangler.toml
+      - name: Deploy JJTV Cloudflare Worker
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: cloudflare/worker
+          command: deploy --config wrangler.toml
+      - name: Explain skipped deployment
+        if: env.CLOUDFLARE_API_TOKEN == '' || env.CLOUDFLARE_ACCOUNT_ID == ''
+        run: echo "Cloudflare deployment skipped. Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as repository Actions secrets, then rerun this workflow."
