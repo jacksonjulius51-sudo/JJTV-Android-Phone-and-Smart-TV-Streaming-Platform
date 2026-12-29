@@ -1348,11 +1348,11 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
     val streamCandidates = remember(channel) {
-        (listOfNotNull(streamUrl) + channel.alternateStreamUrls)
+        (listOfNotNull(channel.streamUrl) + channel.alternateStreamUrls)
             .filter { isPlayableHttpUrl(it) }.distinct()
     }
+    val streamUrl = streamCandidates.firstOrNull()
     var activeStreamIndex by remember(channel) { mutableIntStateOf(0) }
     val recoveryScope = rememberCoroutineScope()
     var compact by remember { mutableStateOf(false) }
