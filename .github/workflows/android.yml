@@ -1,4 +1,8 @@
 name: Android CI
+
+concurrency:
+  group: jjtv-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 on:
   push:
     branches: [ "main", "fix/jjtv-catalogue-recovery-2026-12-29" ]
