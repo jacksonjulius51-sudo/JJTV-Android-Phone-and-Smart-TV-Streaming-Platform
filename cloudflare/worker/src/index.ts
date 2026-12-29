@@ -70,8 +70,9 @@ function parsePlaylist(text: string, sourceUrl: string) {
     );
     const country = String(attrs["tvg-country"] || "");
     const channelId = String(attrs["tvg-id"] || "");
-    const qualityText = (name + " " + channelId).toUpperCase();
-    const explicitResolution = qualityText.match(/\b(2160|1080|720|576|540|480|360|240|144)P\b/);
+    const qualityText = (name + " " + channelId + " " +
+      String(attrs["tvg-name"] || "") + " " + String(attrs["group-title"] || "")).toUpperCase();
+    const explicitResolution = qualityText.match(/\b(2160|1080|720|576|540|480|360|240|144)P?\b/);
     const hdQuality = explicitResolution
       ? Number(explicitResolution[1]) >= 720
       : /\b(4K|UHD|FULL HD|HD)\b/.test(qualityText);
@@ -112,9 +113,11 @@ async function getFamelackBackupStreams(): Promise<Map<string, string[]>> {
       const sources = item.sources && typeof item.sources === "object"
         ? (item.sources as Record<string, unknown>) : {};
       const streams = Array.isArray(sources.streams) ? sources.streams : [];
+      const declaredQuality = String(item.quality || item.resolution || item.videoQuality || "").toUpperCase();
+      const declaredHd = /(?:2160|1080|720)P?|4K|UHD|FULL HD/.test(declaredQuality);
       const valid = streams.filter((value): value is string =>
         typeof value === "string" && validHttpUrl(value) &&
-        /(?:2160|1080|720)p|4k|uhd|full[-_ ]?hd/i.test(value) &&
+        (declaredHd || /(?:2160|1080|720)p|4k|uhd|full[-_ ]?hd/i.test(value)) &&
         !/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(new URL(value).hostname)
       );
       if (!valid.length) continue;
