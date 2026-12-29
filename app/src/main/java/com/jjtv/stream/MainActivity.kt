@@ -347,6 +347,16 @@ private suspend fun fetchThirdPartyChannels(): List<Channel> = withContext(Dispa
 
 class MainActivity : ComponentActivity() {
     private lateinit var crashFile: java.io.File
+    var isInPip by mutableStateOf(false)
+        private set
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPip = isInPictureInPictureMode
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1340,6 +1350,7 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
     var manualLandscape by remember { mutableStateOf<Boolean?>(null) }
     var rotationLocked by remember { mutableStateOf(false) }
     val activity = remember(context) { context.findActivity() }
+    val isInPip = (activity as? MainActivity)?.isInPip == true
     val isTelevision = remember(context) {
         context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
     }
@@ -1629,7 +1640,7 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                     modifier = Modifier.clickable { onBack() }.focusable().padding(8.dp))
             }
         }
-        if (!fullScreen) {
+        if (!fullScreen || isInPip) {
             VideoSurface(Modifier.fillMaxWidth().height(if (compact) 64.dp else if (wide) 250.dp else 190.dp)
                 .clip(RoundedCornerShape(18.dp)))
             if (player != null) {
@@ -1657,29 +1668,37 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         }
     }
 
-    if (fullScreen && player != null) {
+    if (fullScreen && player != null && !isInPip) {
         Dialog(onDismissRequest = { fullScreen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 VideoSurface(Modifier.fillMaxSize())
-                Row(Modifier.align(Alignment.TopEnd).padding(18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.align(Alignment.TopEnd).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     if (!isTelevision) {
                         Text(
                             if (currentOrientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) "ROTATE ↻" else "ROTATE ↻",
                             color = Gold, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable {
+                            modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp).clickable {
                                 manualLandscape = currentOrientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
-                            }.padding(8.dp)
+                            }.padding(horizontal = 6.dp, vertical = 8.dp)
                         )
                         Text(
                             if (rotationLocked) "UNLOCK 🔒" else "LOCK 🔓",
                             color = Gold, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { rotationLocked = !rotationLocked }.padding(8.dp)
+                            modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp).clickable { rotationLocked = !rotationLocked }.padding(horizontal = 6.dp, vertical = 8.dp)
                         )
                     }
                     Text("SETTINGS", color = Gold, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { showSettings = true }.padding(8.dp))
-                    Text("EXIT FULL SCREEN ✕", color = Gold, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { fullScreen = false; manualLandscape = null; rotationLocked = false }.padding(8.dp))
+                        modifier = Modifier.sizeIn(minWidth = 40.dp, minHeight = 40.dp).clickable { showSettings = true }.padding(horizontal = 6.dp, vertical = 8.dp))
+                    Text("✕", color = Gold, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp).clickable {
+                            fullScreen = false
+                            manualLandscape = null
+                            rotationLocked = false
+                        }.padding(10.dp))
                 }
                 Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = .65f)).padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -1690,7 +1709,6 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
                     Text("PiP", color = Gold, fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable {
                             enterPlayerPictureInPicture()
-                            fullScreen = false
                         }.padding(8.dp))
                 }
             }
