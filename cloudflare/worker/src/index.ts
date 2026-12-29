@@ -95,6 +95,37 @@ function parsePlaylist(text: string, sourceUrl: string) {
   return result;
 }
 
+async function getFamelackBackupStreams(): Promise<Map<string, string[]>> {
+  const source = "https://raw.githubusercontent.com/famelack/famelack-data/main/tv/categories/all.json";
+  try {
+    const response = await fetch(source, {
+      headers: { "user-agent": "JJTV-API/1.1", "accept": "application/json" },
+      cf: { cacheTtl: 900, cacheEverything: true },
+    });
+    if (!response.ok) return new Map();
+    const records = await response.json() as Array<Record<string, unknown>>;
+    const backups = new Map<string, string[]>();
+    for (const item of records) {
+      const name = typeof item.name === "string" ? item.name.trim() : "";
+      const country = typeof item.country === "string" ? item.country : "";
+      if (!name || item.isGeoBlocked === true || isTanzaniaChannel(name, country, source)) continue;
+      const sources = item.sources && typeof item.sources === "object"
+        ? (item.sources as Record<string, unknown>) : {};
+      const streams = Array.isArray(sources.streams) ? sources.streams : [];
+      const valid = streams.filter((value): value is string =>
+        typeof value === "string" && validHttpUrl(value) &&
+        !/(^|\\.)(youtube\\.com|youtu\\.be|youtube-nocookie\\.com)$/i.test(new URL(value).hostname)
+      );
+      if (!valid.length) continue;
+      const key = channelKey(name);
+      backups.set(key, [...new Set([...(backups.get(key) || []), ...valid])]);
+    }
+    return backups;
+  } catch {
+    return new Map();
+  }
+}
+
 async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown>>> {
   const playlists = [
     "https://iptv-org.github.io/iptv/regions/afr.m3u",
@@ -133,6 +164,17 @@ async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown
         }
       }
     }
+  }
+  // Famelack contributes alternate direct stream candidates for exact-name
+  // matches only. It does not bypass geo restrictions or add unverified quality
+  // claims to the HD catalogue.
+  const famelackBackups = await getFamelackBackupStreams();
+  for (const [key, channel] of channels) {
+    const alternatives = famelackBackups.get(key) || [];
+    channel.alternateStreamUrls = [...new Set([
+      ...((channel.alternateStreamUrls as string[]) || []),
+      ...alternatives,
+    ].filter(value => value && value !== channel.streamUrl))];
   }
   return [...channels.values()];
 }
