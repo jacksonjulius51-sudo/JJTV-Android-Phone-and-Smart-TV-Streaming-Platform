@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS catalogue_cache (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  payload TEXT NOT NULL,
+  refreshed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
