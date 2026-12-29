@@ -59,9 +59,22 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: gradle :app:connectedDebugAndroidTest
 
+  worker-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate Cloudflare Worker bundle
+        working-directory: cloudflare/worker
+        run: npx --yes wrangler@4 deploy --dry-run --config wrangler.toml
+
   deploy-cloudflare-worker:
     if: github.ref == 'refs/heads/main'
-    needs: [build, android-instrumentation]
+    needs: [build, android-instrumentation, worker-validation]
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
