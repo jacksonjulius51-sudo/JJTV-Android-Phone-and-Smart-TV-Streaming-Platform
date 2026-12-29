@@ -64,7 +64,7 @@ private val GoldDeep = Color(0xFFD99A28)
 private val Muted = Color(0xFFAAB9CC)
 private val White = Color(0xFFF7F8FC)
 
-data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null)
+data class Channel(val name: String, val category: String, val description: String, val streamUrl: String? = null, val logoUrl: String? = null, val country: String? = null, val sourceName: String? = null, val sourceUrl: String? = null, val quality: String? = null, val alternateStreamUrls: List<String> = emptyList())
 
 private fun isPlayableHttpUrl(value: String?): Boolean {
     if (value.isNullOrBlank()) return false
@@ -106,7 +106,10 @@ private suspend fun fetchCloudChannels(): List<Channel> = withContext(Dispatcher
                 country = item.optString("country").takeIf { it.isNotBlank() },
                 sourceName = item.optString("sourceName").takeIf { it.isNotBlank() },
                 sourceUrl = item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
-                quality = item.optString("quality").takeIf { it.isNotBlank() }
+                quality = item.optString("quality").takeIf { it.isNotBlank() },
+                alternateStreamUrls = item.optJSONArray("alternateStreamUrls")?.let { backups ->
+                    (0 until backups.length()).map { backups.optString(it) }.filter { isPlayableHttpUrl(it) }.distinct()
+                } ?: emptyList()
             )
         }
     } finally {
@@ -489,7 +492,10 @@ fun JJTVApp() {
                         item.optString("country").takeIf { it.isNotBlank() },
                         item.optString("sourceName").takeIf { it.isNotBlank() },
                         item.optString("sourceUrl").takeIf { isPlayableHttpUrl(it) },
-                        item.optString("quality").takeIf { it.isNotBlank() })
+                        item.optString("quality").takeIf { it.isNotBlank() },
+                        item.optJSONArray("alternateStreamUrls")?.let { backups ->
+                            (0 until backups.length()).map { backups.optString(it) }.filter { isPlayableHttpUrl(it) }.distinct()
+                        } ?: emptyList())
                 }
             } catch (_: Exception) { emptyList() }
         })
@@ -538,8 +544,14 @@ fun JJTVApp() {
                         streamUrl = match.streamUrl,
                         sourceName = match.sourceName,
                         sourceUrl = match.sourceUrl,
-                        quality = cloud.quality ?: match.quality
-                    ) else cloud
+                        quality = cloud.quality ?: match.quality,
+                        alternateStreamUrls = (cloud.alternateStreamUrls + match.alternateStreamUrls + listOfNotNull(match.streamUrl))
+                            .filter { isPlayableHttpUrl(it) && it != match.streamUrl }.distinct()
+                    ) else cloud.copy(
+                        alternateStreamUrls = (cloud.alternateStreamUrls + importedByName[channelKey(cloud.name)].orEmpty()
+                            .flatMap { it.alternateStreamUrls + listOfNotNull(it.streamUrl) })
+                            .filter { isPlayableHttpUrl(it) && it != cloud.streamUrl }.distinct()
+                    )
                 }
             }
             // Also retain playlist entries not already represented by the cloud catalogue.
@@ -607,6 +619,7 @@ fun JJTVApp() {
                 put("logoUrl", channel.logoUrl ?: ""); put("country", channel.country ?: "")
                 put("sourceName", channel.sourceName ?: ""); put("sourceUrl", channel.sourceUrl ?: "")
                 put("quality", channel.quality ?: "")
+                put("alternateStreamUrls", org.json.JSONArray(channel.alternateStreamUrls))
             })
         }
         preferences.edit().putString("channels_v1", array.toString()).apply()
