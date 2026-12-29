@@ -1349,6 +1349,11 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean, showHints: Boolean, quality: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val streamUrl = channel.streamUrl?.takeIf { isPlayableHttpUrl(it) }
+    val streamCandidates = remember(channel) {
+        (listOfNotNull(streamUrl) + channel.alternateStreamUrls)
+            .filter { isPlayableHttpUrl(it) }.distinct()
+    }
+    var activeStreamIndex by remember(channel) { mutableIntStateOf(0) }
     val recoveryScope = rememberCoroutineScope()
     var compact by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
@@ -1534,7 +1539,22 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         if (player == null) return@DisposableEffect onDispose { }
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                if (retryAttempt < maxAutomaticRetries) {
+                if (retryAttempt >= maxAutomaticRetries && activeStreamIndex < streamCandidates.lastIndex) {
+                    activeStreamIndex += 1
+                    retryAttempt = 0
+                    isRecovering = true
+                    playbackError = "Primary stream failed. Trying backup ${activeStreamIndex + 1}/${streamCandidates.size}…"
+                    recoveryScope.launch {
+                        try {
+                            player.setMediaItem(MediaItem.fromUri(streamCandidates[activeStreamIndex]))
+                            player.prepare()
+                            player.playWhenReady = true
+                        } catch (retryError: Throwable) {
+                            isRecovering = false
+                            playbackError = "Backup stream failed: ${retryError.javaClass.simpleName}: ${retryError.message.orEmpty()}"
+                        }
+                    }
+                } else if (retryAttempt < maxAutomaticRetries) {
                     retryAttempt += 1
                     val attempt = retryAttempt
                     isRecovering = true
@@ -1581,7 +1601,8 @@ private fun PlayerPlaceholder(channel: Channel, wide: Boolean, autoplay: Boolean
         if (player != null && streamUrl != null) {
             try {
                 applyQuality(quality)
-                player.setMediaItem(MediaItem.fromUri(streamUrl))
+                activeStreamIndex = 0
+                player.setMediaItem(MediaItem.fromUri(streamCandidates.firstOrNull() ?: streamUrl))
                 player.prepare()
                 player.playWhenReady = autoplay
             } catch (error: Throwable) {
