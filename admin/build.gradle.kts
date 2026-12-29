@@ -14,7 +14,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
-        buildConfigField("String", "JJTV_ADMIN_API_BASE_URL", "\"${providers.gradleProperty("jjtvAdminApiBaseUrl").orElse("").get()}\"")
+        buildConfigField("String", "JJTV_ADMIN_API_BASE_URL", "\"${providers.gradleProperty("jjtvAdminApiBaseUrl").orElse("https://jjtv-api.jacksonjulius51.workers.dev").get()}\"")
     }
 
     buildFeatures {
