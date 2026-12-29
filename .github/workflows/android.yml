@@ -42,6 +42,8 @@ jobs:
 
   android-instrumentation:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -54,7 +56,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Run Android launch smoke test on emulator
+      - name: Run Viewer tests and Admin launch smoke test on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -62,4 +64,9 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          script: gradle :app:connectedDebugAndroidTest
+          script: |
+            gradle :app:connectedDebugAndroidTest
+            gradle :admin:assembleDebug
+            adb install -r admin/build/outputs/apk/debug/admin-debug.apk
+            adb shell am start -W -n com.jjtv.admin/.MainActivity
+            adb shell pidof com.jjtv.admin
