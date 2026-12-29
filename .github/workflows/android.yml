@@ -60,7 +60,7 @@ jobs:
           script: gradle :app:connectedDebugAndroidTest
 
   deploy-cloudflare-worker:
-    if: github.ref == 'refs/heads/fix/jjtv-catalogue-recovery-2026-12-29'
+    if: github.ref == 'refs/heads/main'
     needs: [build, android-instrumentation]
     runs-on: ubuntu-latest
     env:
