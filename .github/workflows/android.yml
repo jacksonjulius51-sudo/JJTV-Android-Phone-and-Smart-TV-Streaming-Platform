@@ -38,6 +38,11 @@ jobs:
 
   android-instrumentation:
     runs-on: ubuntu-latest
+    # Current Android Emulator/QEMU requires an explicit opt-in when the
+    # runner disables KVM acceleration. Without this, QEMU exits immediately
+    # with: "Software CPU emulation (-accel off) is not supported."
+    env:
+      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
