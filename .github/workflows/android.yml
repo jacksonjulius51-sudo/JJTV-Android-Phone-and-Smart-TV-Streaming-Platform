@@ -37,7 +37,9 @@ jobs:
           if-no-files-found: error
 
   android-instrumentation:
-    runs-on: ubuntu-latest
+    # Pin to the supported Ubuntu 22.04 image; ubuntu-latest resolved to 26.04,
+    # where the Android emulator never created emulator-5554 (ADB boot timeout).
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -58,8 +60,7 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          disable-linux-hw-accel: true
-          emulator-boot-timeout: 900
+          emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: gradle :app:connectedDebugAndroidTest
 
