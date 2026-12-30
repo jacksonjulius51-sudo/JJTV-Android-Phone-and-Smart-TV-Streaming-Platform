@@ -406,6 +406,7 @@ private fun ChannelAdminContent(token: String, role: String) {
     var category by remember { mutableStateOf("News") }
     var streamUrl by remember { mutableStateOf("") }
     var logoUrl by remember { mutableStateOf("") }
+    var editingChannel by remember { mutableStateOf<AdminChannel?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(token, refreshKey) {
@@ -420,7 +421,7 @@ private fun ChannelAdminContent(token: String, role: String) {
         Text("New channels are saved inactive. Only an authorized administrator can activate them.", color = AdminMuted, fontSize = 12.sp)
         Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Add channel", color = AdminText, fontWeight = FontWeight.Bold)
+                Text(if (editingChannel == null) "Add channel" else "Edit channel", color = AdminText, fontWeight = FontWeight.Bold)
                 OutlinedTextField(value = name, onValueChange = { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Channel name") }, singleLine = true)
                 OutlinedTextField(value = category, onValueChange = { category = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Category") }, singleLine = true)
                 OutlinedTextField(value = streamUrl, onValueChange = { streamUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Authorized stream URL") }, singleLine = true)
@@ -429,15 +430,27 @@ private fun ChannelAdminContent(token: String, role: String) {
                     scope.launch {
                         saving = true
                         try {
-                            AdminApi.createChannel(token, name, category, streamUrl, logoUrl.ifBlank { null })
+                            val selected = editingChannel
+                            if (selected == null) {
+                                AdminApi.createChannel(token, name, category, streamUrl, logoUrl.ifBlank { null })
+                                message = "Channel added as inactive. Verify it before activation."
+                            } else {
+                                AdminApi.updateChannel(token, selected.id, name, category, streamUrl, logoUrl.ifBlank { null }, selected.language, selected.country)
+                                message = "Channel details updated."
+                                editingChannel = null
+                            }
                             name = ""; streamUrl = ""; logoUrl = ""
-                            message = "Channel added as inactive. Verify it before activation."
                             refreshKey++
                         } catch (error: Exception) { message = error.message ?: "Could not add channel" }
                         finally { saving = false }
                     }
                 }, enabled = !saving && name.isNotBlank() && category.isNotBlank() && streamUrl.startsWith("https://")) {
-                    Text(if (saving) "Saving…" else "Add inactive channel")
+                    Text(if (saving) "Saving…" else if (editingChannel == null) "Add inactive channel" else "Save channel")
+                }
+                if (editingChannel != null) {
+                    TextButton(onClick = { editingChannel = null; name = ""; category = "News"; streamUrl = ""; logoUrl = "" }) {
+                        Text("Cancel edit", color = AdminMuted)
+                    }
                 }
             }
         }
@@ -447,7 +460,7 @@ private fun ChannelAdminContent(token: String, role: String) {
         }
         if (loading) Text("Loading catalogue…", color = AdminMuted)
         if (message != null) Text(message!!, color = AdminGold, fontSize = 12.sp)
-        channels.forEach { channel ->
+        channels.forEachIndexed { index, channel ->
             Card(colors = CardDefaults.cardColors(containerColor = AdminPanel), shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -458,16 +471,47 @@ private fun ChannelAdminContent(token: String, role: String) {
                         Text(if (channel.isActive) "ACTIVE" else "INACTIVE", color = if (channel.isActive) Color(0xFF8FE3B0) else AdminGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     Text(channel.streamUrl, color = AdminMuted, fontSize = 10.sp, maxLines = 1)
-                    if (role == "owner" || role == "admin") {
-                        TextButton(onClick = {
-                            scope.launch {
-                                try {
-                                    AdminApi.setActive(token, channel.id, !channel.isActive)
-                                    message = if (channel.isActive) "Channel deactivated." else "Channel activated."
-                                    refreshKey++
-                                } catch (error: Exception) { message = error.message ?: "Activation update failed" }
-                            }
-                        }) { Text(if (channel.isActive) "Deactivate" else "Activate", color = AdminGold) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (role in listOf("owner", "admin", "editor")) {
+                            TextButton(onClick = {
+                                editingChannel = channel
+                                name = channel.name; category = channel.category
+                                streamUrl = channel.streamUrl; logoUrl = channel.logoUrl.orEmpty()
+                            }) { Text("Edit", color = AdminGold) }
+                        }
+                        if (role == "owner" || role == "admin") {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try { AdminApi.deleteChannel(token, channel.id); message = "Channel removed from the active catalogue."; refreshKey++ }
+                                    catch (error: Exception) { message = error.message ?: "Channel removal failed" }
+                                }
+                            }) { Text("Remove", color = AdminGold) }
+                            TextButton(onClick = {
+                                if (index > 0) scope.launch {
+                                    val ordered = channels.toMutableList()
+                                    val moved = ordered.removeAt(index); ordered.add(index - 1, moved)
+                                    try { AdminApi.reorderChannels(token, ordered.map { it.id }); message = "Channel order saved."; refreshKey++ }
+                                    catch (error: Exception) { message = error.message ?: "Could not reorder channels" }
+                                }
+                            }, enabled = index > 0) { Text("↑", color = AdminGold) }
+                            TextButton(onClick = {
+                                if (index < channels.lastIndex) scope.launch {
+                                    val ordered = channels.toMutableList()
+                                    val moved = ordered.removeAt(index); ordered.add(index + 1, moved)
+                                    try { AdminApi.reorderChannels(token, ordered.map { it.id }); message = "Channel order saved."; refreshKey++ }
+                                    catch (error: Exception) { message = error.message ?: "Could not reorder channels" }
+                                }
+                            }, enabled = index < channels.lastIndex) { Text("↓", color = AdminGold) }
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try {
+                                        AdminApi.setActive(token, channel.id, !channel.isActive)
+                                        message = if (channel.isActive) "Channel deactivated." else "Channel activated."
+                                        refreshKey++
+                                    } catch (error: Exception) { message = error.message ?: "Activation update failed" }
+                                }
+                            }) { Text(if (channel.isActive) "Deactivate" else "Activate", color = AdminGold) }
+                        }
                     }
                 }
             }
@@ -547,11 +591,31 @@ private fun SubscriptionAdminContent(token: String, role: String) {
             }
         }
         Text("Plans (${plans.size})",color=AdminText,fontWeight=FontWeight.Bold)
-        plans.forEach { plan ->
+        plans.forEachIndexed { index, plan ->
             Card(colors=CardDefaults.cardColors(containerColor=AdminPanel),shape=RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                     Text(plan.name,color=AdminText,fontWeight=FontWeight.Bold)
                     Text("${plan.amount} ${plan.currency} • every ${plan.intervalCount} ${plan.intervalUnit}",color=AdminMuted,fontSize=12.sp)
+                    if (canManage) {
+                        Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick={
+                                if(index>0) scope.launch {
+                                    val ordered=plans.toMutableList()
+                                    val moved=ordered.removeAt(index);ordered.add(index-1,moved)
+                                    try { AdminApi.reorderSubscriptionPlans(token,ordered.map{it.id});message="Subscription plan order saved.";refresh++ }
+                                    catch(e:Exception){message=e.message ?: "Could not reorder plans"}
+                                }
+                            },enabled=index>0){Text("Move up",color=AdminGold)}
+                            TextButton(onClick={
+                                if(index<plans.lastIndex) scope.launch {
+                                    val ordered=plans.toMutableList()
+                                    val moved=ordered.removeAt(index);ordered.add(index+1,moved)
+                                    try { AdminApi.reorderSubscriptionPlans(token,ordered.map{it.id});message="Subscription plan order saved.";refresh++ }
+                                    catch(e:Exception){message=e.message ?: "Could not reorder plans"}
+                                }
+                            },enabled=index<plans.lastIndex){Text("Move down",color=AdminGold)}
+                        }
+                    }
                 }
             }
         }
