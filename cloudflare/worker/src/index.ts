@@ -210,7 +210,7 @@ export default {
       }
       if (url.pathname === "/api/channels" && request.method === "GET") {
         const { results } = await env.DB.prepare(
-          "SELECT id, name, category, stream_url AS streamUrl, logo_url AS logoUrl, language, country FROM channels WHERE is_active = 1 ORDER BY name"
+          "SELECT id, name, category, stream_url AS streamUrl, logo_url AS logoUrl, language, country FROM channels WHERE is_active = 1 ORDER BY display_order, name"
         ).all();
         const saved = (results ?? []) as Array<Record<string, unknown>>;
         // Preserve the latest main-branch public catalogue fallback while exposing saved admin entries.
@@ -416,6 +416,20 @@ export default {
           return json({ admin }, 200, origin);
         }
 
+        if (url.pathname === "/api/admin/channels/reorder" && request.method === "POST") {
+          if (admin.role !== "owner" && admin.role !== "admin") return json({error:"Owner or admin role required"},403,origin);
+          const body = await request.json() as {orderIds?:number[]};
+          if (!Array.isArray(body.orderIds) || body.orderIds.length > 1000 ||
+              body.orderIds.some(id => !Number.isSafeInteger(id) || id <= 0) ||
+              new Set(body.orderIds).size !== body.orderIds.length) return json({error:"orderIds must be a unique list of valid channel IDs"},400,origin);
+          for (let i=0;i<body.orderIds.length;i++) {
+            await env.DB.prepare("UPDATE channels SET display_order=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+              .bind(i+1,body.orderIds[i]).run();
+          }
+          await audit(env,"channels.reordered",null,{count:body.orderIds.length},admin.id);
+          return json({reordered:true,count:body.orderIds.length},200,origin);
+        }
+
         if (url.pathname === "/api/admin/channels") {
           const canEdit = admin.role === "owner" || admin.role === "admin" || admin.role === "editor";
           const canManageActivation = admin.role === "owner" || admin.role === "admin";
@@ -428,7 +442,7 @@ export default {
             const { results } = await env.DB.prepare(
               `SELECT id, name, category, stream_url AS streamUrl, logo_url AS logoUrl,
                       language, country, is_active AS isActive, created_at AS createdAt,
-                      updated_at AS updatedAt FROM channels ${where} ORDER BY name LIMIT 1000`
+                      updated_at AS updatedAt, display_order AS displayOrder FROM channels ${where} ORDER BY display_order, name LIMIT 1000`
             ).all();
             return json({ channels: results ?? [] }, 200, origin);
           }
@@ -441,7 +455,7 @@ export default {
             const duplicate=await env.DB.prepare("SELECT id FROM channels WHERE lower(name)=lower(?) LIMIT 1").bind(name).first<{id:number}>();
             if (duplicate) return json({error:"A channel with this name already exists",existingId:duplicate.id},409,origin);
             const result=await env.DB.prepare(
-              "INSERT INTO channels (name,category,stream_url,logo_url,language,country,is_active) VALUES (?,?,?,?,?,?,0) RETURNING id"
+              "INSERT INTO channels (name,category,stream_url,logo_url,language,country,is_active,display_order) VALUES (?,?,?,?,?,?,0,(SELECT COALESCE(MAX(display_order),0)+1 FROM channels)) RETURNING id"
             ).bind(name,body.category.trim(),body.streamUrl,body.logoUrl||null,body.language?.trim()||null,body.country?.trim()||null).first<{id:number}>();
             await audit(env,"channel.created_inactive",result?.id??null,{name},admin.id);
             return json({id:result?.id,created:true,isActive:false},201,origin);
@@ -480,12 +494,27 @@ export default {
         }
 
 
+        if (url.pathname === "/api/admin/subscription-plans/reorder" && request.method === "POST") {
+          if (admin.role !== "owner" && admin.role !== "admin") return json({error:"Owner or admin role required"},403,origin);
+          const body = await request.json() as {orderIds?:number[]};
+          if (!Array.isArray(body.orderIds) || body.orderIds.length > 500 ||
+              body.orderIds.some(id => !Number.isSafeInteger(id) || id <= 0) ||
+              new Set(body.orderIds).size !== body.orderIds.length) return json({error:"orderIds must be a unique list of valid plan IDs"},400,origin);
+          for (let i=0;i<body.orderIds.length;i++) {
+            await env.DB.prepare("UPDATE subscription_plans SET display_order=?,updated_at=CURRENT_TIMESTAMP,updated_by=? WHERE id=?")
+              .bind(i+1,admin.id,body.orderIds[i]).run();
+          }
+          await env.DB.prepare("INSERT INTO subscription_audit_log (actor_admin_id,action,details) VALUES (?,?,?)")
+            .bind(admin.id,"plans.reordered",JSON.stringify({count:body.orderIds.length})).run();
+          return json({reordered:true,count:body.orderIds.length},200,origin);
+        }
+
         if (url.pathname === "/api/admin/subscription-plans") {
           const canManage = admin.role === "owner" || admin.role === "admin";
           if (request.method !== "GET" && !canManage) return json({ error: "Owner or admin role required" }, 403, origin);
           if (request.method === "GET") {
             const { results } = await env.DB.prepare(
-              "SELECT p.id,p.code,p.name,p.description,p.amount_minor AS amount,p.currency,p.interval_unit AS intervalUnit,p.interval_count AS intervalCount,p.is_active AS isActive,p.provider_plan_id AS providerPlanId,(SELECT COUNT(*) FROM subscription_plan_channels pc WHERE pc.plan_id=p.id) AS channelCount FROM subscription_plans p ORDER BY p.id DESC"
+              "SELECT p.id,p.code,p.name,p.description,p.amount_minor AS amount,p.currency,p.interval_unit AS intervalUnit,p.interval_count AS intervalCount,p.is_active AS isActive,p.provider_plan_id AS providerPlanId,p.display_order AS displayOrder,(SELECT COUNT(*) FROM subscription_plan_channels pc WHERE pc.plan_id=p.id) AS channelCount FROM subscription_plans p ORDER BY p.display_order,p.amount_minor"
             ).all();
             return json({ plans: results ?? [] }, 200, origin);
           }
@@ -499,7 +528,7 @@ export default {
               return json({ error: "Invalid plan fields" }, 400, origin);
             }
             const result = await env.DB.prepare(
-              "INSERT INTO subscription_plans (code,name,description,amount_minor,currency,interval_unit,interval_count,provider_plan_id,is_active,created_by,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id"
+              "INSERT INTO subscription_plans (code,name,description,amount_minor,currency,interval_unit,interval_count,provider_plan_id,is_active,created_by,updated_by,display_order) VALUES (?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(display_order),0)+1 FROM subscription_plans)) RETURNING id"
             ).bind(body.code,body.name.trim(),body.description?.trim()||null,body.amount,body.currency||"TZS",body.intervalUnit,body.intervalCount,body.providerPlanId||null,body.isActive?1:0,admin.id,admin.id).first<{id:number}>();
             for (const channelId of (body.channelIds ?? [])) {
               if (!Number.isSafeInteger(channelId) || channelId <= 0) continue;
