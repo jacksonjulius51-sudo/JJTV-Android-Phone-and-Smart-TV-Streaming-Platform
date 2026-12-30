@@ -95,16 +95,31 @@ function parsePlaylist(text: string, sourceUrl: string) {
   return result;
 }
 
-async function getFamelackBackupStreams(): Promise<Map<string, string[]>> {
+function inferCategory(name: string): string {
+  const value = name.toLowerCase();
+  if (/news|world|cnn|bbc|al.?jazeera|france.?24|euronews|sky.?news/.test(value)) return "News";
+  if (/sport|football|soccer|bein|espn|dazn|eurosport|wwe|fight/.test(value)) return "Sports";
+  if (/music|mtv|vevo|radio|hits|dance|jazz/.test(value)) return "Music";
+  if (/movie|cinema|film|hbo|cinemax|studio|action|drama/.test(value)) return "Movies";
+  if (/kids|junior|cartoon|disney|nick(elodeon)?/.test(value)) return "Kids";
+  return "General";
+}
+
+function hasExplicitHdHint(value: string): boolean {
+  return /(?:2160|1080|720)p|4k|uhd|full[-_ ]?hd/i.test(value);
+}
+
+async function getFamelackChannels(): Promise<Array<Record<string, unknown>>> {
   const source = "https://raw.githubusercontent.com/famelack/famelack-data/main/tv/categories/all.json";
   try {
     const response = await fetch(source, {
-      headers: { "user-agent": "JJTV-API/1.1", "accept": "application/json" },
+      headers: { "user-agent": "JJTV-API/1.4", "accept": "application/json" },
       cf: { cacheTtl: 900, cacheEverything: true },
+      signal: AbortSignal.timeout(12000),
     });
-    if (!response.ok) return new Map();
+    if (!response.ok) return [];
     const records = await response.json() as Array<Record<string, unknown>>;
-    const backups = new Map<string, string[]>();
+    const imported: Array<Record<string, unknown>> = [];
     for (const item of records) {
       const name = typeof item.name === "string" ? item.name.trim() : "";
       const country = typeof item.country === "string" ? item.country : "";
@@ -112,18 +127,32 @@ async function getFamelackBackupStreams(): Promise<Map<string, string[]>> {
       const sources = item.sources && typeof item.sources === "object"
         ? (item.sources as Record<string, unknown>) : {};
       const streams = Array.isArray(sources.streams) ? sources.streams : [];
-      const valid = streams.filter((value): value is string =>
+      const valid = [...new Set(streams.filter((value): value is string =>
         typeof value === "string" && validHttpUrl(value) &&
-        /(?:2160|1080|720)p|4k|uhd|full[-_ ]?hd/i.test(value) &&
+        hasExplicitHdHint(value) &&
         !/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(new URL(value).hostname)
-      );
+      ))];
       if (!valid.length) continue;
-      const key = channelKey(name);
-      backups.set(key, [...new Set([...(backups.get(key) || []), ...valid])]);
+      const languages = Array.isArray(item.languages)
+        ? item.languages.filter((value): value is string => typeof value === "string")
+        : [];
+      imported.push({
+        name,
+        category: inferCategory(name),
+        streamUrl: valid[0],
+        alternateStreamUrls: valid.slice(1),
+        logoUrl: "",
+        country,
+        language: languages[0] || "",
+        sourceName: "Famelack public catalogue",
+        sourceUrl: source,
+        quality: "HD (explicit source hint)",
+        channelId: String(item.nanoid || ""),
+      });
     }
-    return backups;
+    return imported;
   } catch {
-    return new Map();
+    return [];
   }
 }
 
@@ -184,16 +213,24 @@ async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown
       }
     }
   }
-  // Famelack contributes alternate direct stream candidates for exact-name
-  // matches only. It does not bypass geo restrictions or add unverified quality
-  // claims to the HD catalogue.
-  const famelackBackups = await getFamelackBackupStreams();
-  for (const [key, channel] of channels) {
-    const alternatives = famelackBackups.get(key) || [];
-    channel.alternateStreamUrls = [...new Set([
+  // Import eligible Famelack entries independently, not only as backups for
+  // IPTV-org names. Merge exact-name matches to avoid duplicate channel cards.
+  const famelackChannels = await getFamelackChannels();
+  for (const channel of famelackChannels) {
+    const key = channelKey(String(channel.name || ""));
+    if (!key) continue;
+    const existing = channels.get(key);
+    if (!existing) {
+      channels.set(key, channel);
+      continue;
+    }
+    const candidates = [
+      ...((existing.alternateStreamUrls as string[]) || []),
+      String(channel.streamUrl || ""),
       ...((channel.alternateStreamUrls as string[]) || []),
-      ...alternatives,
-    ].filter(value => value && value !== channel.streamUrl))];
+    ].filter(value => value && value !== existing.streamUrl);
+    existing.alternateStreamUrls = [...new Set(candidates)];
+    if (!existing.logoUrl && channel.logoUrl) existing.logoUrl = channel.logoUrl;
   }
   return [...channels.values()];
 }
