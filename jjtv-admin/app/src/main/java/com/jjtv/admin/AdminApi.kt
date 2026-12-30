@@ -93,6 +93,27 @@ object AdminApi {
             .put("streamUrl", streamUrl.trim()).put("logoUrl", logoUrl?.trim().orEmpty()))
     }
 
+    suspend fun updateChannel(token: String, id: Long, name: String, category: String, streamUrl: String, logoUrl: String?, language: String?, country: String?) {
+        request("/api/admin/channels", "PUT", token, JSONObject()
+            .put("id", id).put("name", name.trim()).put("category", category.trim())
+            .put("streamUrl", streamUrl.trim()).put("logoUrl", logoUrl?.trim().orEmpty())
+            .put("language", language.orEmpty()).put("country", country.orEmpty()))
+    }
+
+    suspend fun deleteChannel(token: String, id: Long) {
+        request("/api/admin/channels?id=$id", "DELETE", token)
+    }
+
+    suspend fun reorderChannels(token: String, ids: List<Long>) {
+        request("/api/admin/channels/reorder", "POST", token,
+            JSONObject().put("orderIds", org.json.JSONArray(ids)))
+    }
+
+    suspend fun reorderSubscriptionPlans(token: String, ids: List<Long>) {
+        request("/api/admin/subscription-plans/reorder", "POST", token,
+            JSONObject().put("orderIds", org.json.JSONArray(ids)))
+    }
+
     suspend fun setActive(token: String, id: Long, active: Boolean) {
         request("/api/admin/channels", "PATCH", token,
             JSONObject().put("id", id).put("isActive", active))
