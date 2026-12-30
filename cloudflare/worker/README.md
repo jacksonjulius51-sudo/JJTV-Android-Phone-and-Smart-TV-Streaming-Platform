@@ -5,9 +5,9 @@ This is the initial Cloudflare Workers + D1 backend scaffold for JJTV. It is int
 ## Routes
 
 - GET /api/health — checks Worker and D1 connectivity.
-- GET /api/channels — returns active admin entries merged with the cached public HD catalogue.
+- GET /api/channels — returns active admin entries merged with the cached public HD catalogue from IPTV-org and eligible independent Famelack imports.
 - Scheduled refresh — imports IPTV-org Africa/news/movies/sports/music playlists every six hours, with raw-GitHub mirrors when GitHub Pages is unavailable.
-- Famelack — supplies alternate direct stream candidates for exact-name matches only; geo-blocked entries, YouTube URLs, and streams without an explicit HD hint are excluded.
+- Famelack — independently imports eligible non-geo-blocked channels as well as alternate streams for exact-name matches. Only direct HTTP(S) streams with an explicit 720p/1080p/2160p/4K/UHD hint are admitted; YouTube and Tanzania entries are excluded. Famelack records do not provide logos in the current feed, so the API leaves those logos blank rather than inventing them.
 - POST /api/admin/channels — adds a channel; requires a Bearer admin secret.
 - PATCH /api/admin/channels — toggles a channel's active state; requires a Bearer admin secret.
 
