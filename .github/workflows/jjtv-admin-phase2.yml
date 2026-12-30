@@ -1,0 +1,62 @@
+name: JJTV Admin Phase 3 Subscription Validation
+
+on:
+  push:
+    branches:
+      - feature/jjtv-admin-phase2-backend
+      - feature/jjtv-admin-phase3-flutterwave-subscriptions
+      - feature/jjtv-admin-integration-safe-2026-12-30
+    paths:
+      - "jjtv-admin/**"
+      - "cloudflare/worker/**"
+      - ".github/workflows/jjtv-admin-phase2.yml"
+      - "cloudflare/worker/migrations/**"
+  pull_request:
+    branches:
+      - feature/jjtv-admin-phase1-foundation
+      - feature/jjtv-admin-phase2-backend
+    paths:
+      - "jjtv-admin/**"
+      - "cloudflare/worker/**"
+      - ".github/workflows/jjtv-admin-phase2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  admin-android:
+    name: Build Admin Android and run unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build Admin app
+        run: gradle -p jjtv-admin :app:assembleDebug :app:testDebugUnitTest
+      - name: Upload Admin debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jjtv-admin-phase2-debug
+          path: jjtv-admin/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  worker-validation:
+    name: Bundle Cloudflare Worker without deploying
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare/worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate Worker bundle (dry run only)
+        run: npx --yes wrangler@4 deploy --dry-run --outdir=dist
