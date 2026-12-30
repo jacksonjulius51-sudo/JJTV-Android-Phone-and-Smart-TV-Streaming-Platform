@@ -5,6 +5,7 @@ on:
     branches:
       - feature/jjtv-admin-phase2-backend
       - feature/jjtv-admin-phase3-flutterwave-subscriptions
+      - feature/jjtv-admin-integration-safe-2026-12-30
     paths:
       - "jjtv-admin/**"
       - "cloudflare/worker/**"
