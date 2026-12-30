@@ -51,7 +51,7 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Run Android launch smoke test on emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@v2.34.0
         with:
           api-level: 34
           target: google_apis
@@ -59,7 +59,7 @@ jobs:
           profile: pixel_2
           disable-animations: true
           disable-linux-hw-accel: true
-          emulator-boot-timeout: 1200
+          emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: gradle :app:connectedDebugAndroidTest
 
