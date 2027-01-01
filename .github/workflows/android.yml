@@ -40,6 +40,10 @@ jobs:
     # Pin to the supported Ubuntu 22.04 image; ubuntu-latest resolved to 26.04,
     # where the Android emulator never created emulator-5554 (ADB boot timeout).
     runs-on: ubuntu-22.04
+    # Newer Android Emulator builds disable software CPU emulation by default.
+    # GitHub-hosted Linux runners have no KVM; explicitly allow TCG fallback.
+    env:
+      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
