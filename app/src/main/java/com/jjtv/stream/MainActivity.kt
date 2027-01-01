@@ -530,7 +530,13 @@ fun JJTVApp() {
         while (true) {
             cloudStatus = "Checking JJTV catalogue and stream sources…"
             val cloudChannels = try { fetchCloudChannels() } catch (_: Exception) { emptyList() }
-            val imported = try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
+            // The Worker already merges and caches IPTV-org/Famelack catalogue
+            // entries. Avoid downloading the same large playlists and logo indexes
+            // again on the Android main startup path. Use device-side playlist
+            // recovery only when the cloud API is unavailable or returns no entries.
+            val imported = if (cloudChannels.isEmpty()) {
+                try { fetchThirdPartyChannels() } catch (_: Exception) { emptyList() }
+            } else emptyList()
             val importedByName = imported.groupBy { channelKey(it.name) }
             val cloudNames = cloudChannels.map { channelKey(it.name) }.toSet()
 
