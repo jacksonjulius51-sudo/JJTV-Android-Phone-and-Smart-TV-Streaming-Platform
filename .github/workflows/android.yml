@@ -37,6 +37,7 @@ jobs:
           if-no-files-found: error
 
   android-instrumentation:
+    # Re-run launch instrumentation against the cloud-first startup recovery path.
     # Pin to the supported Ubuntu 22.04 image; ubuntu-latest resolved to 26.04,
     # where the Android emulator never created emulator-5554 (ADB boot timeout).
     runs-on: ubuntu-22.04
