@@ -95,6 +95,92 @@ function parsePlaylist(text: string, sourceUrl: string) {
   return result;
 }
 
+function inferCategory(name: string): string {
+  const value = name.toLowerCase();
+  if (/news|world|cnn|bbc|al.?jazeera|france.?24|euronews|sky.?news/.test(value)) return "News";
+  if (/sport|football|soccer|bein|espn|dazn|eurosport|wwe|fight/.test(value)) return "Sports";
+  if (/music|mtv|vevo|radio|hits|dance|jazz/.test(value)) return "Music";
+  if (/movie|cinema|film|hbo|cinemax|studio|action|drama/.test(value)) return "Movies";
+  if (/kids|junior|cartoon|disney|nick(elodeon)?/.test(value)) return "Kids";
+  return "General";
+}
+
+function hasExplicitHdHint(value: string): boolean {
+  return /(?:2160|1080|720)p|4k|uhd|full[-_ ]?hd/i.test(value);
+}
+
+async function getFamelackChannels(): Promise<Array<Record<string, unknown>>> {
+  const source = "https://raw.githubusercontent.com/famelack/famelack-data/main/tv/categories/all.json";
+  try {
+    const response = await fetch(source, {
+      headers: { "user-agent": "JJTV-API/1.4", "accept": "application/json" },
+      cf: { cacheTtl: 900, cacheEverything: true },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) return [];
+    const records = await response.json() as Array<Record<string, unknown>>;
+    const imported: Array<Record<string, unknown>> = [];
+    for (const item of records) {
+      const name = typeof item.name === "string" ? item.name.trim() : "";
+      const country = typeof item.country === "string" ? item.country : "";
+      if (!name || item.isGeoBlocked === true || isTanzaniaChannel(name, country, source)) continue;
+      const sources = item.sources && typeof item.sources === "object"
+        ? (item.sources as Record<string, unknown>) : {};
+      const streams = Array.isArray(sources.streams) ? sources.streams : [];
+      const valid = [...new Set(streams.filter((value): value is string =>
+        typeof value === "string" && validHttpUrl(value) &&
+        hasExplicitHdHint(value) &&
+        !/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(new URL(value).hostname)
+      ))];
+      if (!valid.length) continue;
+      const languages = Array.isArray(item.languages)
+        ? item.languages.filter((value): value is string => typeof value === "string")
+        : [];
+      imported.push({
+        name,
+        category: inferCategory(name),
+        streamUrl: valid[0],
+        alternateStreamUrls: valid.slice(1),
+        logoUrl: "",
+        country,
+        language: languages[0] || "",
+        sourceName: "Famelack public catalogue",
+        sourceUrl: source,
+        quality: "HD (explicit source hint)",
+        channelId: String(item.nanoid || ""),
+      });
+    }
+    return imported;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchPlaylistWithMirror(source: string): Promise<Array<Record<string, unknown>>> {
+  const mirror = source.replace(
+    "https://iptv-org.github.io/iptv/",
+    "https://raw.githubusercontent.com/iptv-org/iptv/master/",
+  );
+  for (const candidate of [...new Set([source, mirror])]) {
+    try {
+      const response = await fetch(candidate, {
+        headers: {
+          "user-agent": "JJTV-API/1.3",
+          "accept": "audio/x-mpegurl, application/vnd.apple.mpegurl, */*",
+        },
+        cf: { cacheTtl: 900, cacheEverything: true },
+        signal: AbortSignal.timeout(18000),
+      });
+      if (!response.ok) continue;
+      const parsed = parsePlaylist(await response.text(), candidate);
+      if (parsed.length) return parsed;
+    } catch {
+      // Try the raw-content mirror before treating this playlist as unavailable.
+    }
+  }
+  return [];
+}
+
 async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown>>> {
   const playlists = [
     "https://iptv-org.github.io/iptv/regions/afr.m3u",
@@ -103,14 +189,7 @@ async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown
     "https://iptv-org.github.io/iptv/categories/sports.m3u",
     "https://iptv-org.github.io/iptv/categories/music.m3u",
   ];
-  const responses = await Promise.allSettled(playlists.map(async source => {
-    const response = await fetch(source, {
-      headers: { "user-agent": "JJTV-API/1.0", "accept": "audio/x-mpegurl, application/vnd.apple.mpegurl, */*" },
-      cf: { cacheTtl: 300, cacheEverything: true },
-    });
-    if (!response.ok) throw new Error("Playlist HTTP " + response.status);
-    return parsePlaylist(await response.text(), source);
-  }));
+  const responses = await Promise.allSettled(playlists.map(source => fetchPlaylistWithMirror(source)));
   const channels = new Map<string, Record<string, unknown>>();
   for (const response of responses) {
     if (response.status !== "fulfilled") continue;
@@ -134,7 +213,58 @@ async function getPublicFallbackChannels(): Promise<Array<Record<string, unknown
       }
     }
   }
+  // Import eligible Famelack entries independently, not only as backups for
+  // IPTV-org names. Merge exact-name matches to avoid duplicate channel cards.
+  const famelackChannels = await getFamelackChannels();
+  for (const channel of famelackChannels) {
+    const key = channelKey(String(channel.name || ""));
+    if (!key) continue;
+    const existing = channels.get(key);
+    if (!existing) {
+      channels.set(key, channel);
+      continue;
+    }
+    const candidates = [
+      ...((existing.alternateStreamUrls as string[]) || []),
+      String(channel.streamUrl || ""),
+      ...((channel.alternateStreamUrls as string[]) || []),
+    ].filter(value => value && value !== existing.streamUrl);
+    existing.alternateStreamUrls = [...new Set(candidates)];
+    if (!existing.logoUrl && channel.logoUrl) existing.logoUrl = channel.logoUrl;
+  }
   return [...channels.values()];
+}
+
+const CATALOGUE_CACHE_ID = 1;
+const CATALOGUE_REFRESH_MS = 6 * 60 * 60 * 1000;
+
+async function readCachedCatalogue(env: Env): Promise<{ channels: Array<Record<string, unknown>>; refreshedAt: number } | null> {
+  const row = await env.DB.prepare(
+    "SELECT payload, refreshed_at FROM catalogue_cache WHERE id = ?"
+  ).bind(CATALOGUE_CACHE_ID).first<{ payload: string; refreshed_at: string }>();
+  if (!row?.payload) return null;
+  try {
+    const channels = JSON.parse(row.payload) as Array<Record<string, unknown>>;
+    const refreshedAt = Date.parse(row.refreshed_at);
+    if (!Array.isArray(channels) || !Number.isFinite(refreshedAt)) return null;
+    return { channels, refreshedAt };
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedCatalogue(env: Env, channels: Array<Record<string, unknown>>): Promise<void> {
+  if (!channels.length) return;
+  await env.DB.prepare(
+    "INSERT INTO catalogue_cache (id, payload, refreshed_at) VALUES (?, ?, CURRENT_TIMESTAMP) " +
+    "ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, refreshed_at = CURRENT_TIMESTAMP"
+  ).bind(CATALOGUE_CACHE_ID, JSON.stringify(channels)).run();
+}
+
+async function refreshAndCacheCatalogue(env: Env): Promise<number> {
+  const channels = await getPublicFallbackChannels();
+  if (channels.length) await writeCachedCatalogue(env, channels);
+  return channels.length;
 }
 
 function isAdmin(request: Request, env: Env): boolean {
@@ -143,6 +273,14 @@ function isAdmin(request: Request, env: Env): boolean {
 }
 
 export default {
+  async scheduled(_controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    try {
+      await refreshAndCacheCatalogue(env);
+    } catch {
+      // Scheduled refresh failures must not destroy the last successful snapshot.
+    }
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const origin = env.ALLOWED_ORIGIN || "*";
     const url = new URL(request.url);
@@ -168,20 +306,49 @@ export default {
           "SELECT id, name, category, stream_url AS streamUrl, logo_url AS logoUrl, language FROM channels WHERE is_active = 1 ORDER BY name"
         ).all();
         const saved = (results ?? []) as Array<Record<string, unknown>>;
-        // A fresh/empty D1 database must not make the whole viewer appear empty.
-        // Fall back to the live public playlist catalogues; retain saved admin entries.
-        const publicChannels = await getPublicFallbackChannels();
+        // Refresh at most every six hours. If an upstream source is temporarily
+        // unavailable, keep serving the last successful catalogue instead of
+        // replacing it with an empty response.
+        const cached = await readCachedCatalogue(env);
+        let publicChannels = cached?.channels ?? [];
+        let catalogueRefreshedAt = cached?.refreshedAt ?? null;
+        if (!cached || Date.now() - cached.refreshedAt >= CATALOGUE_REFRESH_MS) {
+          try {
+            const refreshed = await refreshAndCacheCatalogue(env);
+            if (refreshed > 0) {
+              const latest = await readCachedCatalogue(env);
+              publicChannels = latest?.channels ?? publicChannels;
+              catalogueRefreshedAt = latest?.refreshedAt ?? catalogueRefreshedAt;
+            }
+          } catch {
+            // Keep the previous successful snapshot when upstream feeds fail.
+          }
+        }
         const merged = new Map<string, Record<string, unknown>>();
         for (const channel of publicChannels) merged.set(channelKey(String(channel.name || "")), channel);
         for (const channel of saved) {
           const key = channelKey(String(channel.name || ""));
-          if (key) merged.set(key, { ...channel, alternateStreamUrls: [] });
+          if (key) {
+            const existing = merged.get(key);
+            merged.set(key, {
+              ...channel,
+              alternateStreamUrls: [
+                ...new Set([
+                  ...((existing?.alternateStreamUrls as string[]) || []),
+                  ...((channel.alternateStreamUrls as string[]) || []),
+                ].filter(value => value && value !== channel.streamUrl)),
+              ],
+            });
+          }
         }
         return json({
           channels: [...merged.values()],
           catalogueSource: saved.length ? "cloud-d1+public-playlists" : "public-playlists-fallback",
           savedChannelCount: saved.length,
           publicPlaylistChannelCount: publicChannels.length,
+          catalogueRefreshedAt: catalogueRefreshedAt ? new Date(catalogueRefreshedAt).toISOString() : null,
+          refreshIntervalHours: 6,
+          sources: ["IPTV-org", "Famelack"],
         }, 200, origin);
       }
 
